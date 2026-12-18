@@ -37,6 +37,7 @@ export interface ParseDiagnostic {
 
 export interface ComponentPcbPlacement {
   recordId: string;
+  sectionIndex: number;
   footprintUuid?: string;
   x: number;
   y: number;
@@ -82,6 +83,8 @@ export interface ComponentEntity {
   lcscPart?: string;
   module?: string;
   sheet?: string;
+  inSchematic: boolean;
+  inPcb: boolean;
   x?: number;
   y?: number;
   rotation?: number;
@@ -264,6 +267,8 @@ export interface GuardPolicy {
     preventDanglingNets: boolean;
     preventRuleDowngrade: boolean;
     requireBomMetadata: boolean;
+    checkSchPcbSync?: boolean;
+    checkOutOfBoard?: boolean;
   };
 }
 
@@ -273,6 +278,8 @@ export interface GuardViolation {
     | 'net-integrity'
     | 'rule-downgrade'
     | 'bom-hygiene'
+    | 'sch-pcb-sync'
+    | 'out-of-board'
     | 'parse-error'
     | 'policy-error';
   severity: 'error' | 'warning';

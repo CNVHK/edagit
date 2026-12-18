@@ -167,4 +167,55 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
       headSnap.cleanup();
     }
   });
+
+  it('detects out-of-board PCB move & sch-pcb-sync drift, then surgically rolls back PCB1.epcb2 placement', () => {
+    const workDir = cloneRealSample('edagit-pcb-rb-');
+    const baseIR = parseEprj3Directory(workDir);
+    const u1Pcb = baseIR.components.get('U1')!.pcb!;
+    const pcbPath = path.join(workDir, u1Pcb.filePath);
+    const pcbMaxTicket = baseIR.files.get(u1Pcb.filePath)!.sections[u1Pcb.sectionIndex]!.maxTicket;
+
+    // 1. Simulate AI accidentally dragging U1 outside the 60x30mm BOARD_OUTLINE
+    const pcbOrig = fs.readFileSync(pcbPath, 'utf8').trimEnd();
+    const sep = pcbOrig.endsWith('|') ? '\n' : '|\n';
+    fs.writeFileSync(
+      pcbPath,
+      `${pcbOrig}${sep}{"type":"COMPONENT","ticket":${pcbMaxTicket + 1},"id":"${u1Pcb.recordId}"}||{ "x": 9999, "y": 9999, "angle": 180 }|\n`,
+      'utf8',
+    );
+
+    const policy: GuardPolicy = {
+      version: 1,
+      modules: { mcu: { components: ['U1'] } },
+      lockedModules: ['mcu'],
+      checks: {
+        preventScopeViolation: true,
+        preventNetDisconnect: true,
+        preventDanglingNets: true,
+        preventRuleDowngrade: true,
+        requireBomMetadata: false,
+        checkSchPcbSync: true,
+        checkOutOfBoard: true,
+      },
+    };
+
+    const mutatedIR = parseEprj3Directory(workDir);
+    expect(mutatedIR.components.get('U1')?.pcb?.x).toBe(9999);
+
+    const report = evaluateGuard(baseIR, mutatedIR, policy);
+    expect(report.passed).toBe(false);
+    expect(report.violations.some((v) => v.ruleId === 'out-of-board' && v.entityId === 'U1')).toBe(true);
+    expect(report.violations.some((v) => v.ruleId === 'scope-violation' && v.entityId === 'U1')).toBe(true);
+
+    // 2. Surgically rollback U1 -> restores PCB1.epcb2 placement back inside board outline
+    const rb = performScopedRollback(baseIR, mutatedIR, { components: ['U1'] }, { policy });
+    expect(rb.restoredComponents).toContain('U1');
+    expect(rb.touchedFiles).toContain(u1Pcb.filePath);
+
+    const restoredIR = parseEprj3Directory(workDir);
+    expect(restoredIR.diagnostics).toHaveLength(0);
+    expect(restoredIR.components.get('U1')?.pcb?.x).toBe(u1Pcb.x);
+    expect(restoredIR.components.get('U1')?.pcb?.y).toBe(u1Pcb.y);
+    expect(evaluateGuard(baseIR, restoredIR, policy).violations.some((v) => v.ruleId === 'out-of-board')).toBe(false);
+  });
 });

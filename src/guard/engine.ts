@@ -160,6 +160,59 @@ export function evaluateGuard(
     }
   }
 
+  // 4. Schematic <-> PCB consistency check (only when project has both schematic & PCB components)
+  const hasAnySch = [...target.components.values()].some((c) => c.inSchematic);
+  const hasAnyPcb = [...target.components.values()].some((c) => c.inPcb);
+  if (policy.checks.checkSchPcbSync !== false && hasAnySch && hasAnyPcb) {
+    for (const comp of target.components.values()) {
+      if (comp.inSchematic && !comp.inPcb) {
+        violations.push({
+          ruleId: 'sch-pcb-sync',
+          severity: 'warning',
+          entityType: 'component',
+          entityId: comp.designator,
+          module: resolveComponentModule(comp, policy),
+          message: `Component ${comp.designator} (${comp.value}) exists in schematic but is missing from PCB (run "Update PCB" in EasyEDA Pro).`,
+        });
+      } else if (!comp.inSchematic && comp.inPcb) {
+        violations.push({
+          ruleId: 'sch-pcb-sync',
+          severity: 'error',
+          entityType: 'component',
+          entityId: comp.designator,
+          module: resolveComponentModule(comp, policy),
+          message: `Orphan PCB component ${comp.designator} exists in PCB but not in schematic.`,
+          suggestedRollback: `edagit rollback ${baseLabel} --components ${comp.designator}`,
+        });
+      }
+    }
+  }
+
+  // 5. Out-of-board physical placement check against BOARD_OUTLINE
+  if (policy.checks.checkOutOfBoard !== false && target.pcb.outlines.size > 0) {
+    const outlines = [...target.pcb.outlines.values()];
+    const minX = Math.min(...outlines.map((o) => o.bbox.minX));
+    const maxX = Math.max(...outlines.map((o) => o.bbox.maxX));
+    const minY = Math.min(...outlines.map((o) => o.bbox.minY));
+    const maxY = Math.max(...outlines.map((o) => o.bbox.maxY));
+
+    for (const comp of target.components.values()) {
+      if (!comp.pcb) continue;
+      const { x, y } = comp.pcb;
+      if (x < minX || x > maxX || y < minY || y > maxY) {
+        violations.push({
+          ruleId: 'out-of-board',
+          severity: 'error',
+          entityType: 'component',
+          entityId: comp.designator,
+          module: resolveComponentModule(comp, policy),
+          message: `Component ${comp.designator} PCB placement (${x.toFixed(1)}, ${y.toFixed(1)}) is outside BOARD_OUTLINE ([${minX.toFixed(1)}..${maxX.toFixed(1)}], [${minY.toFixed(1)}..${maxY.toFixed(1)}]).`,
+          suggestedRollback: `edagit rollback ${baseLabel} --components ${comp.designator}`,
+        });
+      }
+    }
+  }
+
   const suggestedCommands: string[] = [];
   for (const modName of violatedModules) {
     suggestedCommands.push(`edagit rollback ${baseLabel} --scope module:${modName}`);

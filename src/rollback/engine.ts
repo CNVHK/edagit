@@ -159,6 +159,29 @@ export function performScopedRollback(
     if (compTouched) {
       restoredComponents.push(designator);
     }
+
+    // 1b. Also rollback PCB placement record in .epcb2 if component moved/rotated/added/removed on PCB
+    const pcbFile = bComp?.pcb?.filePath ?? tComp?.pcb?.filePath;
+    if (pcbFile && pcbFile !== filePath) {
+      const pcbSecIdx = tComp?.pcb?.sectionIndex ?? bComp?.pcb?.sectionIndex ?? 0;
+      const bPcbSec = base.files.get(pcbFile)?.sections[bComp?.pcb?.sectionIndex ?? pcbSecIdx];
+      const tPcbSec = target.files.get(pcbFile)?.sections[pcbSecIdx];
+      const bPcbRec = bComp?.pcb ? bPcbSec?.activeRecords.get(bComp.pcb.recordId) : undefined;
+      const tPcbRec = tComp?.pcb ? tPcbSec?.activeRecords.get(tComp.pcb.recordId) : undefined;
+
+      let pcbTouched = false;
+      if (bPcbRec && (!tPcbRec || JSON.stringify(bPcbRec.payload) !== JSON.stringify(tPcbRec.payload))) {
+        queueOp(pcbFile, { sectionIndex: pcbSecIdx, baseRec: bPcbRec, targetRec: tPcbRec });
+        pcbTouched = true;
+      } else if (!bPcbRec && tPcbRec) {
+        queueOp(pcbFile, { sectionIndex: pcbSecIdx, baseRec: undefined, targetRec: tPcbRec });
+        pcbTouched = true;
+      }
+
+      if (pcbTouched && !restoredComponents.includes(designator)) {
+        restoredComponents.push(designator);
+      }
+    }
   }
 
   // 2. Nets rollback

@@ -489,6 +489,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           sec.docType === 'PCB' && pcbX !== undefined && pcbY !== undefined
             ? {
                 recordId,
+                sectionIndex: sec.sectionIndex,
                 footprintUuid: attrValues.get('Footprint'),
                 x: pcbX,
                 y: pcbY,
@@ -498,9 +499,13 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
               }
             : existing?.pcb;
 
-        if (existing && sec.docType === 'PCB' && existing.filePath.endsWith('.esch2')) {
+        const isSch = sec.docType === 'SCH_PAGE';
+        const isPcb = sec.docType === 'PCB';
+
+        if (existing && isPcb && existing.filePath.endsWith('.esch2')) {
           components.set(designator, {
             ...existing,
+            inPcb: true,
             value: existing.value || value,
             footprint: existing.footprint ?? footprint,
             lcscPart: existing.lcscPart ?? lcscPart,
@@ -517,8 +522,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             lcscPart,
             module: mod,
             sheet: asString(p.sheet) ?? existing?.sheet ?? sheet,
-            x: sec.docType === 'SCH_PAGE' ? asNumber(p.x) ?? existing?.x : existing?.x,
-            y: sec.docType === 'SCH_PAGE' ? asNumber(p.y) ?? existing?.y : existing?.y,
+            inSchematic: isSch || Boolean(existing?.inSchematic),
+            inPcb: isPcb || Boolean(existing?.inPcb),
+            x: isSch ? asNumber(p.x) ?? existing?.x : existing?.x,
+            y: isSch ? asNumber(p.y) ?? existing?.y : existing?.y,
             rotation: asNumber(p.rotation) ?? asNumber(p.angle) ?? existing?.rotation,
             pcb: pcbPlacement,
             filePath: relPath,

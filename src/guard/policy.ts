@@ -21,6 +21,8 @@ const GuardPolicySchema = z.object({
       preventDanglingNets: z.boolean().default(true),
       preventRuleDowngrade: z.boolean().default(true),
       requireBomMetadata: z.boolean().default(true),
+      checkSchPcbSync: z.boolean().default(true),
+      checkOutOfBoard: z.boolean().default(true),
     })
     .default({}),
 });
