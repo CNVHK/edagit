@@ -35,6 +35,15 @@ export interface ParseDiagnostic {
   message: string;
 }
 
+export interface ComponentPcbPlacement {
+  recordId: string;
+  x: number;
+  y: number;
+  angle?: number;
+  layerId?: number;
+  filePath: string;
+}
+
 export interface ComponentEntity {
   recordId: string;
   attrRecordIds: string[];
@@ -48,8 +57,47 @@ export interface ComponentEntity {
   x?: number;
   y?: number;
   rotation?: number;
+  pcb?: ComponentPcbPlacement;
   filePath: string;
   ticket: number;
+}
+
+export interface PcbOutlineEntity {
+  recordId: string;
+  kind: 'rect' | 'polygon';
+  points: Array<{ x: number; y: number }>;
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  widthMil: number;
+  heightMil: number;
+  filePath: string;
+}
+
+export interface PcbTrackEntity {
+  recordId: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  layerId: number;
+  netName?: string;
+  filePath: string;
+}
+
+export interface PcbViaEntity {
+  recordId: string;
+  x: number;
+  y: number;
+  diameter: number;
+  holeDiameter?: number;
+  netName?: string;
+  filePath: string;
+}
+
+export interface PcbGeometry {
+  outlines: Map<string, PcbOutlineEntity>;
+  tracks: Map<string, PcbTrackEntity>;
+  vias: Map<string, PcbViaEntity>;
 }
 
 export interface NetEntity {
@@ -83,6 +131,7 @@ export interface CircuitIR {
   components: Map<string, ComponentEntity>; // key: designator
   nets: Map<string, NetEntity>; // key: net name
   rules: Map<string, DesignRuleEntity>; // key: rule key
+  pcb: PcbGeometry;
   files: Map<string, FileLogState>; // key: relative file path
   diagnostics: ParseDiagnostic[];
 }
@@ -118,12 +167,40 @@ export interface RuleChange {
   downgraded: boolean;
 }
 
+export interface PcbOutlineChange {
+  recordId: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: PcbOutlineEntity;
+  after?: PcbOutlineEntity;
+}
+
+export interface PcbTrackChange {
+  recordId: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: PcbTrackEntity;
+  after?: PcbTrackEntity;
+}
+
+export interface PcbViaChange {
+  recordId: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: PcbViaEntity;
+  after?: PcbViaEntity;
+}
+
+export interface PcbPhysicalDiff {
+  outlines: PcbOutlineChange[];
+  tracks: PcbTrackChange[];
+  vias: PcbViaChange[];
+}
+
 export interface SemanticDiff {
   baseLabel: string;
   targetLabel: string;
   components: ComponentChange[];
   nets: NetChange[];
   rules: RuleChange[];
+  pcb: PcbPhysicalDiff;
   summary: {
     componentsAdded: number;
     componentsRemoved: number;
@@ -133,6 +210,11 @@ export interface SemanticDiff {
     netsModified: number;
     rulesChanged: number;
     rulesDowngraded: number;
+    pcbOutlinesChanged: number;
+    pcbTracksAdded: number;
+    pcbTracksRemoved: number;
+    pcbViasAdded: number;
+    pcbViasRemoved: number;
   };
 }
 

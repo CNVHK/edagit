@@ -6,6 +6,8 @@ import type {
   DesignRuleEntity,
   NetEntity,
   ParseDiagnostic,
+  PcbGeometry,
+  PcbOutlineEntity,
   V3LogRecord,
 } from '../types.js';
 import { parseV3Log } from './v3log.js';
@@ -158,12 +160,76 @@ function extractPcbRuleNumericSummary(
   }
 }
 
+function parseBoardOutline(
+  recordId: string,
+  payload: Record<string, unknown>,
+  filePath: string,
+): PcbOutlineEntity | undefined {
+  const rawPath = payload.path;
+  if (!Array.isArray(rawPath) || rawPath.length < 4) return undefined;
+
+  const points: Array<{ x: number; y: number }> = [];
+  let kind: 'rect' | 'polygon' = 'polygon';
+
+  if (rawPath[0] === 'R' && rawPath.length >= 5) {
+    // EasyEDA Pro rectangle outline: ["R", x, y, width, height, ...] (y-axis up: top-left y going down by height)
+    const x = Number(rawPath[1]);
+    const y = Number(rawPath[2]);
+    const w = Number(rawPath[3]);
+    const h = Number(rawPath[4]);
+    if ([x, y, w, h].every((n) => Number.isFinite(n))) {
+      kind = 'rect';
+      const yBottom = y - h;
+      points.push(
+        { x, y: yBottom },
+        { x: x + w, y: yBottom },
+        { x: x + w, y },
+        { x, y },
+      );
+    }
+  } else {
+    // Generic polygon/line path: extract numeric coordinate pairs
+    const nums: number[] = [];
+    for (const token of rawPath) {
+      if (typeof token === 'number' && Number.isFinite(token)) {
+        nums.push(token);
+      }
+    }
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      points.push({ x: nums[i]!, y: nums[i + 1]! });
+    }
+  }
+
+  if (points.length < 2) return undefined;
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+
+  return {
+    recordId,
+    kind,
+    points,
+    bbox: { minX, minY, maxX, maxY },
+    widthMil: Number((maxX - minX).toFixed(2)),
+    heightMil: Number((maxY - minY).toFixed(2)),
+    filePath,
+  };
+}
+
 export function parseEprj3Directory(rootDir: string): CircuitIR {
   const absRoot = path.resolve(rootDir);
   const diagnostics: ParseDiagnostic[] = [];
   const components = new Map<string, ComponentEntity>();
   const nets = new Map<string, NetEntity>();
   const rules = new Map<string, DesignRuleEntity>();
+  const pcb: PcbGeometry = {
+    outlines: new Map(),
+    tracks: new Map(),
+    vias: new Map(),
+  };
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
   const deviceLib = new Map<string, DeviceLibraryMeta>();
 
@@ -180,6 +246,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       components,
       nets,
       rules,
+      pcb,
       files,
       diagnostics,
     };
@@ -320,16 +387,28 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         const mod = asString(p.module) ?? attrValues.get('Module') ?? existing?.module;
 
         // If already extracted from SCH_PAGE and now seeing PCB, preserve SCH recordId/attrs for schematic rollback,
-        // while enriching missing value/footprint/lcscPart and coordinates
+        // while attaching PCB placement and enriching missing metadata
+        const pcbX = asNumber(p.x);
+        const pcbY = asNumber(p.y);
+        const pcbPlacement =
+          sec.docType === 'PCB' && pcbX !== undefined && pcbY !== undefined
+            ? {
+                recordId,
+                x: pcbX,
+                y: pcbY,
+                angle: asNumber(p.angle) ?? asNumber(p.rotation),
+                layerId: asNumber(p.layerId),
+                filePath: relPath,
+              }
+            : existing?.pcb;
+
         if (existing && sec.docType === 'PCB' && existing.filePath.endsWith('.esch2')) {
           components.set(designator, {
             ...existing,
             value: existing.value || value,
             footprint: existing.footprint ?? footprint,
             lcscPart: existing.lcscPart ?? lcscPart,
-            x: existing.x ?? asNumber(p.x),
-            y: existing.y ?? asNumber(p.y),
-            rotation: existing.rotation ?? asNumber(p.angle) ?? asNumber(p.rotation),
+            pcb: pcbPlacement,
           });
         } else {
           components.set(designator, {
@@ -342,9 +421,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             lcscPart,
             module: mod,
             sheet: asString(p.sheet) ?? existing?.sheet ?? sheet,
-            x: asNumber(p.x) ?? existing?.x,
-            y: asNumber(p.y) ?? existing?.y,
+            x: sec.docType === 'SCH_PAGE' ? asNumber(p.x) ?? existing?.x : existing?.x,
+            y: sec.docType === 'SCH_PAGE' ? asNumber(p.y) ?? existing?.y : existing?.y,
             rotation: asNumber(p.rotation) ?? asNumber(p.angle) ?? existing?.rotation,
+            pcb: pcbPlacement,
             filePath: relPath,
             ticket: record.meta.ticket,
           });
@@ -391,6 +471,43 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             filePath: relPath,
             ticket: record.meta.ticket,
           });
+        } else if (sec.docType === 'PCB' && recordType === 'POLY' && p.polyType === 'BOARD_OUTLINE') {
+          const outline = parseBoardOutline(recordId, p, relPath);
+          if (outline) {
+            pcb.outlines.set(recordId, outline);
+          }
+        } else if (sec.docType === 'PCB' && (recordType === 'LINE' || recordType === 'TRACK')) {
+          const x1 = asNumber(p.startX) ?? asNumber(p.x1);
+          const y1 = asNumber(p.startY) ?? asNumber(p.y1);
+          const x2 = asNumber(p.endX) ?? asNumber(p.x2);
+          const y2 = asNumber(p.endY) ?? asNumber(p.y2);
+          if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
+            pcb.tracks.set(recordId, {
+              recordId,
+              x1,
+              y1,
+              x2,
+              y2,
+              width: asNumber(p.width) ?? asNumber(p.strokeWidth) ?? 10,
+              layerId: asNumber(p.layerId) ?? 1,
+              netName: asString(p.netName) ?? asString(p.net),
+              filePath: relPath,
+            });
+          }
+        } else if (sec.docType === 'PCB' && recordType === 'VIA') {
+          const vx = asNumber(p.x) ?? asNumber(p.centerX);
+          const vy = asNumber(p.y) ?? asNumber(p.centerY);
+          if (vx !== undefined && vy !== undefined) {
+            pcb.vias.set(recordId, {
+              recordId,
+              x: vx,
+              y: vy,
+              diameter: asNumber(p.diameter) ?? asNumber(p.outerDiameter) ?? 24,
+              holeDiameter: asNumber(p.holeDiameter) ?? asNumber(p.innerDiameter),
+              netName: asString(p.netName) ?? asString(p.net),
+              filePath: relPath,
+            });
+          }
         } else if (recordType === 'RULE') {
           const idParts = parseJsonArrayId(record.meta.id);
           if (idParts && idParts[0] === 'RULE' && idParts.length >= 3) {
@@ -498,6 +615,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     components,
     nets,
     rules,
+    pcb,
     files,
     diagnostics,
   };

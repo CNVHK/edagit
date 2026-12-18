@@ -3,6 +3,9 @@ import type {
   ComponentChange,
   FieldChange,
   NetChange,
+  PcbOutlineChange,
+  PcbTrackChange,
+  PcbViaChange,
   RuleChange,
   SemanticDiff,
 } from '../types.js';
@@ -54,7 +57,7 @@ export function diffCircuits(
           changes.push({ field, before: b[field], after: t[field] });
         }
       }
-      // Report significant physical move (> 0.5mm / units) to ignore micro-jitter
+      // Report significant physical move (> 0.5 units) on schematic or PCB
       if (
         b.x !== undefined &&
         b.y !== undefined &&
@@ -66,6 +69,18 @@ export function diffCircuits(
           field: 'position',
           before: { x: b.x, y: b.y },
           after: { x: t.x, y: t.y },
+        });
+      }
+      if (
+        b.pcb &&
+        t.pcb &&
+        (Math.hypot(t.pcb.x - b.pcb.x, t.pcb.y - b.pcb.y) > 0.5 ||
+          (b.pcb.angle ?? 0) !== (t.pcb.angle ?? 0))
+      ) {
+        changes.push({
+          field: 'pcbPlacement',
+          before: { x: b.pcb.x, y: b.pcb.y, angle: b.pcb.angle ?? 0 },
+          after: { x: t.pcb.x, y: t.pcb.y, angle: t.pcb.angle ?? 0 },
         });
       }
       if (changes.length > 0) {
@@ -126,12 +141,55 @@ export function diffCircuits(
     }
   }
 
+  // PCB physical diff: outlines, tracks, vias
+  const outlineChanges: PcbOutlineChange[] = [];
+  for (const id of [...new Set([...base.pcb.outlines.keys(), ...target.pcb.outlines.keys()])].sort()) {
+    const b = base.pcb.outlines.get(id);
+    const t = target.pcb.outlines.get(id);
+    if (!b && t) outlineChanges.push({ recordId: id, kind: 'added', after: t });
+    else if (b && !t) outlineChanges.push({ recordId: id, kind: 'removed', before: b });
+    else if (b && t && JSON.stringify(b.points) !== JSON.stringify(t.points)) {
+      outlineChanges.push({ recordId: id, kind: 'modified', before: b, after: t });
+    }
+  }
+
+  const trackChanges: PcbTrackChange[] = [];
+  for (const id of [...new Set([...base.pcb.tracks.keys(), ...target.pcb.tracks.keys()])].sort()) {
+    const b = base.pcb.tracks.get(id);
+    const t = target.pcb.tracks.get(id);
+    if (!b && t) trackChanges.push({ recordId: id, kind: 'added', after: t });
+    else if (b && !t) trackChanges.push({ recordId: id, kind: 'removed', before: b });
+    else if (
+      b &&
+      t &&
+      (b.x1 !== t.x1 || b.y1 !== t.y1 || b.x2 !== t.x2 || b.y2 !== t.y2 || b.width !== t.width || b.layerId !== t.layerId)
+    ) {
+      trackChanges.push({ recordId: id, kind: 'modified', before: b, after: t });
+    }
+  }
+
+  const viaChanges: PcbViaChange[] = [];
+  for (const id of [...new Set([...base.pcb.vias.keys(), ...target.pcb.vias.keys()])].sort()) {
+    const b = base.pcb.vias.get(id);
+    const t = target.pcb.vias.get(id);
+    if (!b && t) viaChanges.push({ recordId: id, kind: 'added', after: t });
+    else if (b && !t) viaChanges.push({ recordId: id, kind: 'removed', before: b });
+    else if (b && t && (b.x !== t.x || b.y !== t.y || b.diameter !== t.diameter)) {
+      viaChanges.push({ recordId: id, kind: 'modified', before: b, after: t });
+    }
+  }
+
   return {
     baseLabel: labels?.baseLabel ?? base.rootDir,
     targetLabel: labels?.targetLabel ?? target.rootDir,
     components: componentChanges,
     nets: netChanges,
     rules: ruleChanges,
+    pcb: {
+      outlines: outlineChanges,
+      tracks: trackChanges,
+      vias: viaChanges,
+    },
     summary: {
       componentsAdded: componentChanges.filter((c) => c.kind === 'added').length,
       componentsRemoved: componentChanges.filter((c) => c.kind === 'removed').length,
@@ -141,6 +199,11 @@ export function diffCircuits(
       netsModified: netChanges.filter((n) => n.kind === 'modified').length,
       rulesChanged: ruleChanges.length,
       rulesDowngraded: ruleChanges.filter((r) => r.downgraded).length,
+      pcbOutlinesChanged: outlineChanges.length,
+      pcbTracksAdded: trackChanges.filter((t) => t.kind === 'added').length,
+      pcbTracksRemoved: trackChanges.filter((t) => t.kind === 'removed').length,
+      pcbViasAdded: viaChanges.filter((v) => v.kind === 'added').length,
+      pcbViasRemoved: viaChanges.filter((v) => v.kind === 'removed').length,
     },
   };
 }

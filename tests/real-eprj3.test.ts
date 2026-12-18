@@ -51,8 +51,13 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     expect(ir.nets.has('+5V')).toBe(true);
     expect(ir.nets.get('GND')!.pins.length).toBeGreaterThan(0);
 
-    // Real PCB clearance rule extracted
+    // Real PCB clearance rule & BOARD_OUTLINE geometry extracted
     expect(ir.rules.get('pcb.minClearance')?.value).toBeGreaterThan(0);
+    expect(ir.pcb.outlines.size).toBe(1);
+    const outline = [...ir.pcb.outlines.values()][0]!;
+    expect(outline.widthMil).toBeCloseTo(2362.2, 0);
+    expect(outline.heightMil).toBeCloseTo(1181.1, 0);
+    expect(ir.components.get('U1')?.pcb).toBeDefined();
   });
 
   it('catches locked U1 mutation, generates HTML diff report, and surgically rolls back U1 while preserving R1 update', () => {

@@ -58,6 +58,33 @@ export function formatDiffTerminal(diff: SemanticDiff): string {
     }
   }
 
+  if (
+    diff.pcb.outlines.length > 0 ||
+    diff.pcb.tracks.length > 0 ||
+    diff.pcb.vias.length > 0
+  ) {
+    lines.push(chalk.cyan('\n[PCB Physical Geometry]'));
+    for (const o of diff.pcb.outlines) {
+      const ent = o.after ?? o.before;
+      const dim = ent
+        ? `${(ent.widthMil * 0.0254).toFixed(1)}mm x ${(ent.heightMil * 0.0254).toFixed(1)}mm`
+        : '';
+      const sym =
+        o.kind === 'added' ? chalk.green('+') : o.kind === 'removed' ? chalk.red('-') : chalk.yellow('~');
+      lines.push(`  ${sym} BOARD_OUTLINE (${dim})`);
+    }
+    if (diff.pcb.tracks.length > 0) {
+      lines.push(
+        `  Tracks: +${diff.summary.pcbTracksAdded} / -${diff.summary.pcbTracksRemoved} (${diff.pcb.tracks.length} total delta)`,
+      );
+    }
+    if (diff.pcb.vias.length > 0) {
+      lines.push(
+        `  Vias: +${diff.summary.pcbViasAdded} / -${diff.summary.pcbViasRemoved} (${diff.pcb.vias.length} total delta)`,
+      );
+    }
+  }
+
   return lines.join('\n');
 }
 
@@ -74,6 +101,15 @@ export function formatDiffMarkdown(diff: SemanticDiff): string {
   lines.push(
     `- **Design Rules**: ${diff.summary.rulesChanged} changed (${diff.summary.rulesDowngraded} downgraded)`,
   );
+  if (
+    diff.pcb.outlines.length > 0 ||
+    diff.pcb.tracks.length > 0 ||
+    diff.pcb.vias.length > 0
+  ) {
+    lines.push(
+      `- **PCB Geometry**: Outlines changed: ${diff.summary.pcbOutlinesChanged}, Tracks: +${diff.summary.pcbTracksAdded}/-${diff.summary.pcbTracksRemoved}, Vias: +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved}`,
+    );
+  }
 
   if (diff.components.length > 0) {
     lines.push('\n### Components\n');
