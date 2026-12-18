@@ -133,6 +133,7 @@ export function resolveSnapshot(specifier: string, projectDir = '.'): ResolvedSn
     const gitObjPath = relProject ? `${specifier}:${relProject}/${relFile}` : `${specifier}:${relFile}`;
     const content = execFileSync('git', ['show', gitObjPath], {
       cwd: gitRoot,
+      maxBuffer: 128 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const outPath = path.join(tmpDir, relFile);

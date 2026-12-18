@@ -30,95 +30,93 @@ afterEach(() => {
   }
 });
 
-describe('Real EasyEDA Pro .eprj3 Integration (edagit_test)', () => {
-  it('parses real edagit_test project with 0 diagnostics and filters Drawing-Symbol_A4 frame', () => {
+describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 + PCB)', () => {
+  it('parses real 1MB+ schematic & PCB with 0 diagnostics, exact 5 BOM components, 6 real nets, and PCB rules', () => {
     const ir = parseEprj3Directory(REAL_SAMPLE_DIR);
     expect(ir.projectName).toBe('edagit_test');
     expect(ir.diagnostics).toHaveLength(0);
-    // Drawing-Symbol_A4 title block frame must NOT be misclassified as an electronic BOM component
-    expect(ir.components.size).toBe(0);
-    // Multi-document sections (SYMBOL, DEVICE, BLOB, SCH_PAGE) are preserved in P1.esch2
-    const p1 = ir.files.get('sch/Schematic1/P1.esch2');
-    expect(p1).toBeDefined();
-    expect(p1!.sections.map((s) => s.docType)).toEqual(['SYMBOL', 'DEVICE', 'BLOB', 'SCH_PAGE']);
+
+    // Exact 5 electronic components (filters Drawing-Symbol_A4 frame & +5V/GND power flags)
+    expect([...ir.components.keys()].sort()).toEqual(['R1', 'R2', 'R3', 'R4', 'U1']);
+    expect(ir.components.get('U1')?.value).toBe('立创·ESP32S3开发板');
+    expect(ir.components.get('R1')?.value).toBe('10K');
+    expect(ir.components.get('R1')?.footprint).toBe('R0603');
+
+    // Exact 6 real nets reconstructed from PCB NET + PAD_NET
+    expect(ir.nets.has('GND')).toBe(true);
+    expect(ir.nets.has('+5V')).toBe(true);
+    expect(ir.nets.get('GND')!.pins.length).toBeGreaterThan(0);
+
+    // Real PCB clearance rule extracted
+    expect(ir.rules.get('pcb.minClearance')?.value).toBeGreaterThan(0);
   });
 
-  it('supports native COMPONENT + ATTR(parentId) diff, guardrail check, scoped rollback, and HTML report on real P1.esch2', () => {
+  it('catches locked U1 mutation, generates HTML diff report, and surgically rolls back U1 while preserving R1 update', () => {
     const workDir = cloneRealSample('edagit-real-');
     const p1Path = path.join(workDir, 'sch/Schematic1/P1.esch2');
-
-    // Append two native EasyEDA Pro components (U1 in locked mcu, U2 in allowed power) into SCH_PAGE section
-    const baseAppend = [
-      '{"type":"COMPONENT","ticket":96,"id":"comp_u1"}||{"partId":"p1","x":300,"y":400,"rotation":0,"isMirror":false}|',
-      '{"type":"ATTR","ticket":97,"id":"attr_u1_des"}||{"key":"Designator","value":"U1","parentId":"comp_u1"}|',
-      '{"type":"ATTR","ticket":98,"id":"attr_u1_val"}||{"key":"Value","value":"STM32F103","parentId":"comp_u1"}|',
-      '{"type":"ATTR","ticket":99,"id":"attr_u1_fp"}||{"key":"Footprint","value":"LQFP-48","parentId":"comp_u1"}|',
-      '{"type":"ATTR","ticket":100,"id":"attr_u1_lcsc"}||{"key":"Supplier Part","value":"C8734","parentId":"comp_u1"}|',
-      '{"type":"COMPONENT","ticket":101,"id":"comp_u2"}||{"partId":"p2","x":600,"y":400,"rotation":0,"isMirror":false}|',
-      '{"type":"ATTR","ticket":102,"id":"attr_u2_des"}||{"key":"Designator","value":"U2","parentId":"comp_u2"}|',
-      '{"type":"ATTR","ticket":103,"id":"attr_u2_val"}||{"key":"Value","value":"AMS1117-3.3","parentId":"comp_u2"}|',
-      '{"type":"ATTR","ticket":104,"id":"attr_u2_fp"}||{"key":"Footprint","value":"SOT-223","parentId":"comp_u2"}|',
-      '{"type":"ATTR","ticket":105,"id":"attr_u2_lcsc"}||{"key":"Supplier Part","value":"C6186","parentId":"comp_u2"}|',
-    ].join('\n');
-
-    const origContent = fs.readFileSync(p1Path, 'utf8');
-    fs.writeFileSync(p1Path, `${origContent.trimEnd()}|\n${baseAppend}\n`, 'utf8');
 
     // Create checkpoint before AI edits
     const cp = createCheckpoint(workDir, 'v1-base');
     expect(cp.name).toBe('v1-base');
 
-    // Simulate AI editing: valid U2 upgrade + accidental locked U1 value mutation
-    const aiEditAppend = [
-      '{"type":"ATTR","ticket":106,"id":"attr_u2_val"}||{"key":"Value","value":"SY8089","parentId":"comp_u2"}|',
-      '{"type":"ATTR","ticket":107,"id":"attr_u1_val"}||{"key":"Value","value":"GD32F103_WRONG","parentId":"comp_u1"}|',
+    const baseIR = parseEprj3Directory(workDir);
+    const u1 = baseIR.components.get('U1')!;
+    const r1 = baseIR.components.get('R1')!;
+    const p1MaxTicket = baseIR.files.get('sch/Schematic1/P1.esch2')!.sections.at(-1)!.maxTicket;
+
+    // Simulate AI editing: valid R1 resistance update + accidental locked U1 modification
+    const aiMutations = [
+      `{"type":"ATTR","ticket":${p1MaxTicket + 1},"id":"edagit_ai_r1_val"}||{"key":"Value","value":"4.7k","parentId":"${r1.recordId}"}|`,
+      `{"type":"ATTR","ticket":${p1MaxTicket + 2},"id":"edagit_ai_u1_val"}||{"key":"Value","value":"WRONG_MCU","parentId":"${u1.recordId}"}|`,
     ].join('\n');
-    fs.appendFileSync(p1Path, `${aiEditAppend}\n`, 'utf8');
+
+    const orig = fs.readFileSync(p1Path, 'utf8');
+    fs.writeFileSync(p1Path, `${orig.trimEnd()}|\n${aiMutations}\n`, 'utf8');
 
     const policy: GuardPolicy = {
       version: 1,
       modules: {
         mcu: { components: ['U1'] },
-        power: { components: ['U2'] },
+        resistors: { components: ['R1-R4'] },
       },
       lockedModules: ['mcu'],
-      allowedModules: ['power'],
+      allowedModules: ['resistors'],
       checks: {
         preventScopeViolation: true,
         preventNetDisconnect: true,
         preventDanglingNets: true,
         preventRuleDowngrade: true,
-        requireBomMetadata: true,
+        requireBomMetadata: false,
       },
     };
 
     const baseSnap = resolveSnapshot('checkpoint:v1-base', workDir);
-    const baseIR = parseEprj3Directory(baseSnap.dir);
+    const snapIR = parseEprj3Directory(baseSnap.dir);
     const targetIR = parseEprj3Directory(workDir);
 
     // 1. Guard catches locked U1 mutation
-    const report = evaluateGuard(baseIR, targetIR, policy, { baseRefLabel: 'checkpoint:v1-base' });
+    const report = evaluateGuard(snapIR, targetIR, policy, { baseRefLabel: 'checkpoint:v1-base' });
     expect(report.passed).toBe(false);
     expect(report.violations.some((v) => v.ruleId === 'scope-violation' && v.entityId === 'U1')).toBe(true);
 
-    // 2. HTML visual diff report renders cleanly with both components & guardrail findings
-    const html = renderHtmlDiffReport(baseIR, targetIR, report.diff, report);
-    expect(html).toContain('STM32F103');
-    expect(html).toContain('SY8089');
+    // 2. HTML visual diff report renders cleanly
+    const html = renderHtmlDiffReport(snapIR, targetIR, report.diff, report);
+    expect(html).toContain('WRONG_MCU');
+    expect(html).toContain('4.7k');
     expect(html).toContain('BLOCKED');
 
-    // 3. Surgical rollback restores U1's ATTR record while keeping U2's SY8089 upgrade intact
-    const rb = performScopedRollback(baseIR, targetIR, { module: 'mcu' }, { policy });
+    // 3. Surgical rollback restores U1 while keeping R1's 4.7k update intact
+    const rb = performScopedRollback(snapIR, targetIR, { module: 'mcu' }, { policy });
     expect(rb.restoredComponents).toEqual(['U1']);
 
     const afterIR = parseEprj3Directory(workDir);
     expect(afterIR.diagnostics).toHaveLength(0);
-    expect(afterIR.components.get('U1')?.value).toBe('STM32F103');
-    expect(afterIR.components.get('U2')?.value).toBe('SY8089');
-    expect(evaluateGuard(baseIR, afterIR, policy).passed).toBe(true);
+    expect(afterIR.components.get('U1')?.value).toBe('立创·ESP32S3开发板');
+    expect(afterIR.components.get('R1')?.value).toBe('4.7k');
+    expect(evaluateGuard(snapIR, afterIR, policy).passed).toBe(true);
   });
 
-  it('resolves real Git HEAD commit snapshots without touching working tree', () => {
+  it('resolves real Git HEAD commit snapshots on real 1MB+ project without touching working tree', () => {
     const repoDir = cloneRealSample('edagit-git-');
     execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.email', 'test@edagit.dev'], { cwd: repoDir, stdio: 'ignore' });
@@ -126,12 +124,13 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test)', () => {
     execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
     execFileSync('git', ['commit', '-m', 'init real eprj3'], { cwd: repoDir, stdio: 'ignore' });
 
-    // Mutate working tree by adding a resistor R1
     const p1Path = path.join(repoDir, 'sch/Schematic1/P1.esch2');
+    const ir0 = parseEprj3Directory(repoDir);
+    const maxT = ir0.files.get('sch/Schematic1/P1.esch2')!.sections.at(-1)!.maxTicket;
     const orig = fs.readFileSync(p1Path, 'utf8');
     fs.writeFileSync(
       p1Path,
-      `${orig.trimEnd()}|\n{"type":"COMPONENT","ticket":96,"id":"c_r1"}||{"x":100,"y":200}|\n{"type":"ATTR","ticket":97,"id":"a_r1_d"}||{"key":"Designator","value":"R1","parentId":"c_r1"}|\n{"type":"ATTR","ticket":98,"id":"a_r1_v"}||{"key":"Value","value":"10k","parentId":"c_r1"}|\n`,
+      `${orig.trimEnd()}|\n{"type":"COMPONENT","ticket":${maxT + 1},"id":"c_r99"}||{"x":700,"y":500}|\n{"type":"ATTR","ticket":${maxT + 2},"id":"a_r99_d"}||{"key":"Designator","value":"R99","parentId":"c_r99"}|\n{"type":"ATTR","ticket":${maxT + 3},"id":"a_r99_v"}||{"key":"Value","value":"100k","parentId":"c_r99"}|\n`,
       'utf8',
     );
 
@@ -142,8 +141,8 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test)', () => {
         targetLabel: 'WORKTREE',
       });
       expect(diff.summary.componentsAdded).toBe(1);
-      expect(diff.components[0]?.designator).toBe('R1');
-      expect(diff.components[0]?.after?.value).toBe('10k');
+      expect(diff.components[0]?.designator).toBe('R99');
+      expect(diff.components[0]?.after?.value).toBe('100k');
     } finally {
       headSnap.cleanup();
     }

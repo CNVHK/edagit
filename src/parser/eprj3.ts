@@ -10,6 +10,14 @@ import type {
 } from '../types.js';
 import { parseV3Log } from './v3log.js';
 
+interface DeviceLibraryMeta {
+  uuid: string;
+  title?: string;
+  value?: string;
+  footprint?: string;
+  lcscPart?: string;
+}
+
 function walkDir(dir: string, baseDir: string, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -39,10 +47,38 @@ function inferSheetName(relPath: string): string {
   return path.basename(relPath, path.extname(relPath));
 }
 
-function isDrawingFrameComponent(
+function parseJsonNameField(raw: unknown): { name?: string; uuid?: string } {
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const obj = JSON.parse(raw) as { name?: unknown; uuid?: unknown };
+    return { name: asString(obj.name), uuid: asString(obj.uuid) };
+  } catch {
+    return { name: asString(raw) };
+  }
+}
+
+function parseJsonArrayId(id: string | undefined): string[] | undefined {
+  if (!id || !id.startsWith('[')) return undefined;
+  try {
+    const arr = JSON.parse(id);
+    if (Array.isArray(arr)) {
+      return arr.map((x) => String(x));
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+function isNonBomSymbol(
   compRec: V3LogRecord,
-  attrMap: Map<string, string>,
+  attrValues: Map<string, string>,
+  hasDirectDesignator: boolean,
 ): boolean {
+  if (hasDirectDesignator || attrValues.has('Designator')) {
+    return false;
+  }
+  // Real EasyEDA Pro drawing frames and power flags (+5V / GND) have no Designator attribute
   const attrsField = compRec.payload.attrs;
   if (typeof attrsField === 'object' && attrsField !== null) {
     const devName = (attrsField as Record<string, unknown>).DeviceName;
@@ -50,10 +86,76 @@ function isDrawingFrameComponent(
       return true;
     }
   }
-  if (attrMap.has('Title Block') || attrMap.has('Page Size')) {
-    return !attrMap.has('Designator');
+  if (attrValues.has('Title Block') || attrValues.has('Page Size')) {
+    return true;
+  }
+  // Power flags / GND symbols in SCH_PAGE have Name like "+5V"/"GND" and no Designator
+  if (compRec.docType === 'SCH_PAGE' && !hasDirectDesignator && !attrValues.has('Designator')) {
+    return true;
   }
   return false;
+}
+
+function extractPcbRuleNumericSummary(
+  ruleKey: string,
+  payload: Record<string, unknown>,
+  relPath: string,
+  rules: Map<string, DesignRuleEntity>,
+) {
+  const ctx = payload.ruleContext;
+  if (typeof ctx !== 'object' || ctx === null) return;
+  const ctxObj = ctx as Record<string, unknown>;
+  const unit = asString(ctxObj.unit) ?? 'mil';
+
+  // Safe clearance matrix: extract minimum numeric clearance
+  if (ruleKey === 'SAFE:copperThickness1oz' && Array.isArray(ctxObj.safeSpacing)) {
+    let minVal = Infinity;
+    for (const layerEntry of ctxObj.safeSpacing as Array<{ content?: unknown }>) {
+      if (!Array.isArray(layerEntry?.content)) continue;
+      for (const row of layerEntry.content) {
+        if (!Array.isArray(row)) continue;
+        for (const cell of row) {
+          if (typeof cell === 'number' && cell > 0 && cell < minVal) {
+            minVal = cell;
+          }
+        }
+      }
+    }
+    if (Number.isFinite(minVal)) {
+      rules.set('pcb.minClearance', {
+        key: 'pcb.minClearance',
+        value: Number(minVal.toFixed(4)),
+        unit,
+        filePath: relPath,
+      });
+    }
+  }
+
+  // Track width rule
+  if (ruleKey === 'TRACK:copperThickness1oz') {
+    const minWidth = asNumber(ctxObj.min) ?? asNumber(ctxObj.minTrackWidth);
+    if (minWidth !== undefined) {
+      rules.set('pcb.minTrackWidth', {
+        key: 'pcb.minTrackWidth',
+        value: Number(minWidth.toFixed(4)),
+        unit,
+        filePath: relPath,
+      });
+    }
+  }
+
+  // Via size rule
+  if (ruleKey === 'RADIUS:viaSize') {
+    const minDia = asNumber(ctxObj.minDiameter) ?? asNumber(ctxObj.min);
+    if (minDia !== undefined) {
+      rules.set('pcb.minViaDiameter', {
+        key: 'pcb.minViaDiameter',
+        value: Number(minDia.toFixed(4)),
+        unit,
+        filePath: relPath,
+      });
+    }
+  }
 }
 
 export function parseEprj3Directory(rootDir: string): CircuitIR {
@@ -63,6 +165,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
   const nets = new Map<string, NetEntity>();
   const rules = new Map<string, DesignRuleEntity>();
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
+  const deviceLib = new Map<string, DeviceLibraryMeta>();
 
   if (!fs.existsSync(absRoot)) {
     diagnostics.push({
@@ -88,8 +191,13 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     ? path.basename(projectFile, '.eprj3')
     : path.basename(absRoot);
 
-  // 1. Parse .esch2 and .epcb2 V3 multi-document log files
-  const v3Files = allFiles.filter((f) => f.endsWith('.esch2') || f.endsWith('.epcb2'));
+  // Parse all .esch2 first, then .epcb2 (so PCB physical coords & PAD_NET netlist enrich schematic components)
+  const v3Files = [
+    ...allFiles.filter((f) => f.endsWith('.esch2')).sort(),
+    ...allFiles.filter((f) => f.endsWith('.epcb2')).sort(),
+  ];
+
+  // Pass 1: parse V3 logs & index embedded DEVICE library metadata
   for (const relPath of v3Files) {
     const fullPath = path.join(absRoot, relPath);
     const content = fs.readFileSync(fullPath, 'utf8');
@@ -97,15 +205,41 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     files.set(relPath, parsed.state);
     diagnostics.push(...parsed.diagnostics);
 
+    for (const sec of parsed.state.sections) {
+      if (sec.docType !== 'DEVICE' || !sec.docUuid) continue;
+      const metaRec = sec.activeRecords.get('META');
+      if (!metaRec) continue;
+      const p = metaRec.payload;
+      const attrs =
+        typeof p.attributes === 'object' && p.attributes !== null
+          ? (p.attributes as Record<string, unknown>)
+          : {};
+      const fpParsed = parseJsonNameField(attrs.FootprintName);
+      deviceLib.set(sec.docUuid, {
+        uuid: sec.docUuid,
+        title: asString(p.title),
+        value: asString(attrs.Value) ?? asString(attrs.Name) ?? asString(p.title),
+        footprint: fpParsed.name ?? asString(attrs.Footprint),
+        lcscPart:
+          asString(attrs['Supplier Part']) ??
+          asString(attrs['LCSC Part']) ??
+          asString(attrs['Manufacturer Part']),
+      });
+    }
+  }
+
+  // Pass 2: extract components, nets (including PCB PAD_NET), and rules
+  for (const relPath of v3Files) {
+    const fileState = files.get(relPath);
+    if (!fileState) continue;
     const sheet = inferSheetName(relPath);
 
-    for (const sec of parsed.state.sections) {
-      // Only extract circuit entities from SCH_PAGE and PCB sections (ignore embedded SYMBOL/DEVICE/BLOB libraries)
+    for (const sec of fileState.sections) {
       if (sec.docType !== 'SCH_PAGE' && sec.docType !== 'PCB') {
         continue;
       }
 
-      // Group ATTR records by parentId for EasyEDA Pro's native COMPONENT + ATTR model
+      // Group ATTR records by parentId
       const attrsByParent = new Map<string, V3LogRecord[]>();
       for (const rec of sec.activeRecords.values()) {
         if (rec.meta.type.toUpperCase() === 'ATTR') {
@@ -118,55 +252,86 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         }
       }
 
+      const compIdToDesignator = new Map<string, string>();
+
+      // 2a. Components
       for (const record of sec.activeRecords.values()) {
         const recordType = record.meta.type.toUpperCase();
+        if (recordType !== 'COMPONENT' && recordType !== 'PART') continue;
+
         const p = record.payload;
         const recordId = record.meta.id ?? `${recordType}@${record.lineNumber}`;
+        const childAttrs = attrsByParent.get(recordId) ?? [];
+        const attrValues = new Map<string, string>();
+        const attrRecordIds: string[] = [];
 
-        if (recordType === 'COMPONENT' || recordType === 'PART') {
-          const childAttrs = attrsByParent.get(recordId) ?? [];
-          const attrValues = new Map<string, string>();
-          const attrRecordIds: string[] = [];
-
-          for (const a of childAttrs) {
-            if (a.meta.id) attrRecordIds.push(a.meta.id);
-            const k = asString(a.payload.key);
-            const v = asString(a.payload.value);
-            if (k && v !== undefined) {
-              attrValues.set(k, v);
-            }
+        for (const a of childAttrs) {
+          if (a.meta.id) attrRecordIds.push(a.meta.id);
+          const k = asString(a.payload.key);
+          const v = asString(a.payload.value);
+          if (k && v !== undefined) {
+            attrValues.set(k, v);
           }
+        }
 
-          if (isDrawingFrameComponent(record, attrValues)) {
-            continue;
-          }
+        const directDesignator = asString(p.designator);
+        if (isNonBomSymbol(record, attrValues, Boolean(directDesignator))) {
+          continue;
+        }
 
-          const designator =
-            asString(p.designator) ??
-            attrValues.get('Designator') ??
-            asString(p.name) ??
-            recordId;
+        const designator =
+          directDesignator ??
+          attrValues.get('Designator') ??
+          asString(p.name) ??
+          recordId;
 
-          const existing = components.get(designator);
-          const value =
-            asString(p.value) ??
-            attrValues.get('Value') ??
-            attrValues.get('Name') ??
-            existing?.value ??
-            '';
-          const footprint =
-            asString(p.footprint) ??
-            attrValues.get('Footprint') ??
-            existing?.footprint;
-          const lcscPart =
-            asString(p.lcscPart) ??
-            asString(p.supplierPart) ??
-            attrValues.get('Supplier Part') ??
-            attrValues.get('LCSC Part') ??
-            attrValues.get('LCSC Part Name') ??
-            existing?.lcscPart;
-          const mod = asString(p.module) ?? attrValues.get('Module') ?? existing?.module;
+        compIdToDesignator.set(recordId, designator);
 
+        // Inherit metadata from embedded DEVICE library if present
+        const attrsObj =
+          typeof p.attrs === 'object' && p.attrs !== null
+            ? (p.attrs as Record<string, unknown>)
+            : {};
+        const devNameParsed = parseJsonNameField(attrsObj.DeviceName);
+        const devUuid = attrValues.get('Device') ?? devNameParsed.uuid;
+        const devMeta = devUuid ? deviceLib.get(devUuid) : undefined;
+
+        const existing = components.get(designator);
+        const value =
+          asString(p.value) ??
+          attrValues.get('Value') ??
+          attrValues.get('Name') ??
+          devNameParsed.name ??
+          devMeta?.value ??
+          existing?.value ??
+          '';
+        const footprint =
+          asString(p.footprint) ??
+          devMeta?.footprint ??
+          attrValues.get('Footprint') ??
+          existing?.footprint;
+        const lcscPart =
+          asString(p.lcscPart) ??
+          asString(p.supplierPart) ??
+          attrValues.get('Supplier Part') ??
+          attrValues.get('LCSC Part') ??
+          devMeta?.lcscPart ??
+          existing?.lcscPart;
+        const mod = asString(p.module) ?? attrValues.get('Module') ?? existing?.module;
+
+        // If already extracted from SCH_PAGE and now seeing PCB, preserve SCH recordId/attrs for schematic rollback,
+        // while enriching missing value/footprint/lcscPart and coordinates
+        if (existing && sec.docType === 'PCB' && existing.filePath.endsWith('.esch2')) {
+          components.set(designator, {
+            ...existing,
+            value: existing.value || value,
+            footprint: existing.footprint ?? footprint,
+            lcscPart: existing.lcscPart ?? lcscPart,
+            x: existing.x ?? asNumber(p.x),
+            y: existing.y ?? asNumber(p.y),
+            rotation: existing.rotation ?? asNumber(p.angle) ?? asNumber(p.rotation),
+          });
+        } else {
           components.set(designator, {
             recordId,
             attrRecordIds,
@@ -179,19 +344,43 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             sheet: asString(p.sheet) ?? existing?.sheet ?? sheet,
             x: asNumber(p.x) ?? existing?.x,
             y: asNumber(p.y) ?? existing?.y,
-            rotation: asNumber(p.rotation) ?? existing?.rotation,
+            rotation: asNumber(p.rotation) ?? asNumber(p.angle) ?? existing?.rotation,
             filePath: relPath,
             ticket: record.meta.ticket,
           });
+        }
+      }
+
+      // 2b. Nets, PAD_NET, and Rules
+      const padNetPins = new Map<string, Set<string>>();
+
+      for (const record of sec.activeRecords.values()) {
+        const recordType = record.meta.type.toUpperCase();
+        const p = record.payload;
+        const recordId = record.meta.id ?? `${recordType}@${record.lineNumber}`;
+
+        if (recordType === 'PAD_NET') {
+          const idParts = parseJsonArrayId(record.meta.id);
+          const padNet = asString(p.padNet);
+          if (idParts && idParts.length >= 3 && padNet) {
+            const compId = idParts[1]!;
+            const padNum = idParts[2]!;
+            const des = compIdToDesignator.get(compId) ?? compId;
+            const set = padNetPins.get(padNet) ?? new Set<string>();
+            set.add(`${des}.${padNum}`);
+            padNetPins.set(padNet, set);
+          }
         } else if (recordType === 'NET' || recordType === 'NETLABEL') {
-          const name = asString(p.name) ?? asString(p.net) ?? asString(p.text) ?? recordId;
+          const idParts = parseJsonArrayId(record.meta.id);
+          const netNameFromArray = idParts && idParts[0] === 'NET' ? asString(idParts[1]) : undefined;
+          const name = asString(p.name) ?? asString(p.net) ?? asString(p.text) ?? netNameFromArray;
+          if (!name) continue; // Ignore empty placeholder net `["NET",""]`
+
           const pins = Array.isArray(p.pins)
             ? p.pins.filter((item): item is string => typeof item === 'string').sort()
             : [];
           const prev = nets.get(name);
-          const mergedPins = prev
-            ? [...new Set([...prev.pins, ...pins])].sort()
-            : pins;
+          const mergedPins = prev ? [...new Set([...prev.pins, ...pins])].sort() : pins;
           nets.set(name, {
             recordId,
             sectionIndex: sec.sectionIndex,
@@ -203,22 +392,46 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             ticket: record.meta.ticket,
           });
         } else if (recordType === 'RULE') {
-          const key = asString(p.key) ?? recordId;
-          const val = p.value;
-          if (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean') {
-            rules.set(key, {
-              key,
-              value: val,
-              unit: asString(p.unit),
-              filePath: relPath,
-            });
+          const idParts = parseJsonArrayId(record.meta.id);
+          if (idParts && idParts[0] === 'RULE' && idParts.length >= 3) {
+            const ruleKey = `${idParts[1]}:${idParts[2]}`;
+            extractPcbRuleNumericSummary(ruleKey, p, relPath, rules);
+          } else {
+            const key = asString(p.key) ?? recordId;
+            const val = p.value;
+            if (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean') {
+              rules.set(key, {
+                key,
+                value: val,
+                unit: asString(p.unit),
+                filePath: relPath,
+              });
+            }
           }
         }
+      }
+
+      // Merge PCB PAD_NET connections into net entities
+      for (const [netName, pinSet] of padNetPins.entries()) {
+        const existing = nets.get(netName);
+        const mergedPins = existing
+          ? [...new Set([...existing.pins, ...pinSet])].sort()
+          : [...pinSet].sort();
+        nets.set(netName, {
+          recordId: existing?.recordId ?? `["NET",${JSON.stringify(netName)}]`,
+          sectionIndex: existing?.sectionIndex ?? sec.sectionIndex,
+          name: netName,
+          pins: mergedPins,
+          module: existing?.module,
+          sheet: existing?.sheet ?? sheet,
+          filePath: existing?.filePath ?? relPath,
+          ticket: existing?.ticket ?? sec.maxTicket,
+        });
       }
     }
   }
 
-  // 2. Parse .ecfg design rule files (supports both plain JSON and EasyEDA Pro V3 log format)
+  // 3. Parse .ecfg design rule files (supports both plain JSON and EasyEDA Pro V3 log format)
   const cfgFiles = allFiles.filter((f) => f.endsWith('.ecfg'));
   for (const relPath of cfgFiles) {
     const fullPath = path.join(absRoot, relPath);
@@ -226,7 +439,6 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     if (!raw) continue;
 
     if (raw.startsWith('{') && raw.includes('||')) {
-      // EasyEDA Pro native V3 log .ecfg format
       const parsed = parseV3Log(raw, relPath);
       files.set(relPath, parsed.state);
       diagnostics.push(...parsed.diagnostics);
@@ -234,7 +446,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         if (rec.meta.type.toUpperCase() === 'RULE') {
           const key = asString(rec.payload.key) ?? rec.meta.id ?? '';
           const val = rec.payload.value;
-          if (key && (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean')) {
+          if (
+            key &&
+            (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean')
+          ) {
             rules.set(key, { key, value: val, unit: asString(rec.payload.unit), filePath: relPath });
           }
         }
