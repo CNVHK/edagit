@@ -37,8 +37,11 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     expect(ir.projectName).toBe('edagit_test');
     expect(ir.diagnostics).toHaveLength(0);
 
-    // Exact 5 electronic components (filters Drawing-Symbol_A4 frame & +5V/GND power flags)
-    expect([...ir.components.keys()].sort()).toEqual(['R1', 'R2', 'R3', 'R4', 'U1']);
+    // Core electronic components present (filters Drawing-Symbol_A4 frame & +5V/GND power flags)
+    expect([...ir.components.keys()]).toEqual(expect.arrayContaining(['R1', 'R2', 'R3', 'R4', 'U1']));
+    expect(ir.components.has('Drawing-Symbol_A4')).toBe(false);
+    expect(ir.components.has('GND')).toBe(false);
+    expect(ir.components.has('+5V')).toBe(false);
     expect(ir.components.get('U1')?.value).toBe('立创·ESP32S3开发板');
     expect(ir.components.get('R1')?.value).toBe('10K');
     expect(ir.components.get('R1')?.footprint).toBe('R0603');

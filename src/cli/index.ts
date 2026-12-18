@@ -18,6 +18,7 @@ import {
   formatGuardTerminal,
 } from '../report/formatter.js';
 import { renderHtmlDiffReport } from '../report/html.js';
+import { writeReleaseBundle } from '../report/ecn.js';
 import { createCheckpoint, listCheckpoints, resolveSnapshot } from '../vcs/git.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import { startMcpStdioServer } from '../mcp/server.js';
@@ -345,5 +346,107 @@ mcpCmd
   .action(() => {
     startMcpStdioServer();
   });
+
+program
+  .command('release')
+  .description(
+    'Generate formal ECN (Engineering Change Notice), HTML visual diff, and manifest bundle with guardrail gate',
+  )
+  .argument('<range>', 'Version range like HEAD~1..HEAD or base snapshot specifier')
+  .argument('[target]', 'Optional target snapshot when range is not in base..target format')
+  .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
+  .option('-p, --policy <file>', 'Optional eda-guard.yaml policy file for pre-release gating')
+  .option('-o, --out <dir>', 'Output directory for release bundle', 'release')
+  .option('--tag <version>', 'Release version label (e.g. v1.1.0)')
+  .option('--force', 'Write bundle even if guardrail check fails')
+  .option('--json', 'Output JSON result')
+  .action(
+    (
+      range: string,
+      targetArg: string | undefined,
+      opts: {
+        project: string;
+        policy?: string;
+        out: string;
+        tag?: string;
+        force?: boolean;
+        json?: boolean;
+      },
+    ) => {
+      let baseSpec = range;
+      let targetSpec = targetArg ?? opts.project;
+      if (range.includes('..') && !targetArg) {
+        const [b, t] = range.split('..', 2);
+        baseSpec = b || 'HEAD~1';
+        targetSpec = t || 'HEAD';
+      }
+
+      let policy: GuardPolicy | undefined;
+      if (opts.policy) {
+        const loaded = loadGuardPolicy(opts.policy);
+        if (!loaded.policy) {
+          console.error(`Policy Error: ${loaded.error}`);
+          process.exitCode = 2;
+          return;
+        }
+        policy = loaded.policy;
+      }
+
+      const baseSnap = resolveSnapshot(baseSpec, opts.project);
+      const targetSnap = resolveSnapshot(targetSpec, opts.project);
+      try {
+        const baseIR = parseEprj3Directory(baseSnap.dir);
+        const targetIR = parseEprj3Directory(targetSnap.dir);
+        const diff = diffCircuits(baseIR, targetIR, {
+          baseLabel: baseSnap.label,
+          targetLabel: targetSnap.label,
+        });
+
+        const guard = policy
+          ? evaluateGuard(baseIR, targetIR, policy, {
+              baseRefLabel: baseSnap.label,
+              targetRefLabel: targetSnap.label,
+            })
+          : undefined;
+
+        const cliInfo = detectEasyEdaCli();
+        if (guard && !guard.passed && !opts.force) {
+          if (opts.json) {
+            console.log(JSON.stringify({ passedGuard: false, guard }, null, 2));
+          } else {
+            console.log(formatGuardTerminal(guard));
+            console.error('\nRelease blocked by guardrail policy. Fix violations or pass --force.');
+          }
+          process.exitCode = 1;
+          return;
+        }
+
+        const bundle = writeReleaseBundle({
+          baseIR,
+          targetIR,
+          diff,
+          guard,
+          cliInfo,
+          outDir: opts.out,
+          versionTag: opts.tag,
+        });
+
+        if (opts.json) {
+          console.log(JSON.stringify(bundle, null, 2));
+        } else {
+          console.log(`Release bundle written to ${bundle.outDir}:`);
+          console.log(`  - ECN:      ${bundle.ecnPath}`);
+          console.log(`  - HTML:     ${bundle.htmlPath}`);
+          console.log(`  - Manifest: ${bundle.manifestPath}`);
+          console.log(
+            `  - EasyEDA CLI: ${cliInfo.available ? cliInfo.executable : 'offline headless mode'}`,
+          );
+        }
+      } finally {
+        baseSnap.cleanup();
+        targetSnap.cleanup();
+      }
+    },
+  );
 
 program.parse();

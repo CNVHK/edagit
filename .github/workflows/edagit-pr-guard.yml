@@ -1,0 +1,86 @@
+name: edagit Hardware PR Guard
+
+on:
+  pull_request:
+    paths:
+      - '**/*.eprj3'
+      - '**/*.esch2'
+      - '**/*.epcb2'
+      - '**/*.ecfg'
+      - '**/eda-guard.yaml'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  hardware-guard:
+    runs-on: ubuntu-latest
+    env:
+      EDA_PROJECT_DIR: projects/edagit_test
+      EDA_POLICY_FILE: projects/edagit_test/eda-guard.yaml
+    steps:
+      - name: Checkout repository (full history for Git diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install & build edagit
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Run Semantic Diff & Guardrail Check
+        id: guard
+        continue-on-error: true
+        run: |
+          BASE_REF="origin/${{ github.base_ref }}"
+          node dist/cli/index.js diff "$BASE_REF" HEAD --project "$EDA_PROJECT_DIR" --md > pr-diff.md
+          if [ -f "$EDA_POLICY_FILE" ]; then
+            node dist/cli/index.js check "$BASE_REF" HEAD --project "$EDA_PROJECT_DIR" --policy "$EDA_POLICY_FILE" --html edagit-report.html
+          else
+            node dist/cli/index.js diff "$BASE_REF" HEAD --project "$EDA_PROJECT_DIR" --html edagit-report.html
+          fi
+
+      - name: Upload Interactive HTML Diff Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edagit-visual-diff-report
+          path: edagit-report.html
+
+      - name: Comment Hardware Semantic Diff on PR
+        uses: actions/github-script@v7
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const diffMd = fs.existsSync('pr-diff.md') ? fs.readFileSync('pr-diff.md', 'utf8') : '_No hardware diff generated._';
+            const status = '${{ steps.guard.outcome }}' === 'success' ? '✅ **PASS**' : '❌ **BLOCKED**';
+            const body = [
+              `### Hardware PR Gate: ${status}`,
+              '',
+              diffMd,
+              '',
+              '> Download the interactive 2D SVG visual diff from the **edagit-visual-diff-report** workflow artifact.'
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Fail job if guardrail blocked PR
+        if: steps.guard.outcome != 'success'
+        run: exit 1
