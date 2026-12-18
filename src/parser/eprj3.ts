@@ -4,8 +4,11 @@ import type {
   CircuitIR,
   ComponentEntity,
   DesignRuleEntity,
+  FootprintPadDef,
+  FootprintPolylineDef,
   NetEntity,
   ParseDiagnostic,
+  PcbFootprintDef,
   PcbGeometry,
   PcbOutlineEntity,
   V3LogRecord,
@@ -160,47 +163,67 @@ function extractPcbRuleNumericSummary(
   }
 }
 
-function parseBoardOutline(
-  recordId: string,
-  payload: Record<string, unknown>,
-  filePath: string,
-): PcbOutlineEntity | undefined {
-  const rawPath = payload.path;
-  if (!Array.isArray(rawPath) || rawPath.length < 4) return undefined;
-
-  const points: Array<{ x: number; y: number }> = [];
-  let kind: 'rect' | 'polygon' = 'polygon';
+function parseEasyEdaPathToPoints(rawPath: unknown): { points: Array<{ x: number; y: number }>; closed: boolean } {
+  if (!Array.isArray(rawPath) || rawPath.length < 4) return { points: [], closed: false };
 
   if (rawPath[0] === 'R' && rawPath.length >= 5) {
-    // EasyEDA Pro rectangle outline: ["R", x, y, width, height, ...] (y-axis up: top-left y going down by height)
     const x = Number(rawPath[1]);
     const y = Number(rawPath[2]);
     const w = Number(rawPath[3]);
     const h = Number(rawPath[4]);
     if ([x, y, w, h].every((n) => Number.isFinite(n))) {
-      kind = 'rect';
       const yBottom = y - h;
-      points.push(
-        { x, y: yBottom },
-        { x: x + w, y: yBottom },
-        { x: x + w, y },
-        { x, y },
-      );
-    }
-  } else {
-    // Generic polygon/line path: extract numeric coordinate pairs
-    const nums: number[] = [];
-    for (const token of rawPath) {
-      if (typeof token === 'number' && Number.isFinite(token)) {
-        nums.push(token);
-      }
-    }
-    for (let i = 0; i + 1 < nums.length; i += 2) {
-      points.push({ x: nums[i]!, y: nums[i + 1]! });
+      return {
+        closed: true,
+        points: [
+          { x, y: yBottom },
+          { x: x + w, y: yBottom },
+          { x: x + w, y },
+          { x, y },
+        ],
+      };
     }
   }
 
+  const points: Array<{ x: number; y: number }> = [];
+  let i = 0;
+  while (i < rawPath.length) {
+    const token = rawPath[i];
+    if (typeof token === 'string') {
+      // Skip command letters like "L", "ARC", "C" and consume numeric pairs
+      if (token === 'ARC' || token === 'CARC') {
+        // ARC in EasyEDA Pro: ["ARC", angle, endX, endY]
+        const ex = Number(rawPath[i + 2]);
+        const ey = Number(rawPath[i + 3]);
+        if (Number.isFinite(ex) && Number.isFinite(ey)) {
+          points.push({ x: ex, y: ey });
+        }
+        i += 4;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    const x = Number(token);
+    const y = Number(rawPath[i + 1]);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      points.push({ x, y });
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+  return { points, closed: false };
+}
+
+function parseBoardOutline(
+  recordId: string,
+  payload: Record<string, unknown>,
+  filePath: string,
+): PcbOutlineEntity | undefined {
+  const { points, closed } = parseEasyEdaPathToPoints(payload.path);
   if (points.length < 2) return undefined;
+
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
   const minX = Math.min(...xs);
@@ -210,7 +233,7 @@ function parseBoardOutline(
 
   return {
     recordId,
-    kind,
+    kind: closed ? 'rect' : 'polygon',
     points,
     bbox: { minX, minY, maxX, maxY },
     widthMil: Number((maxX - minX).toFixed(2)),
@@ -229,6 +252,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     outlines: new Map(),
     tracks: new Map(),
     vias: new Map(),
+    footprints: new Map(),
   };
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
   const deviceLib = new Map<string, DeviceLibraryMeta>();
@@ -273,6 +297,77 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     diagnostics.push(...parsed.diagnostics);
 
     for (const sec of parsed.state.sections) {
+      if (sec.docType === 'FOOTPRINT' && sec.docUuid) {
+        const metaRec = sec.activeRecords.get('META');
+        const pads: FootprintPadDef[] = [];
+        const polylines: FootprintPolylineDef[] = [];
+
+        for (const rec of sec.activeRecords.values()) {
+          const rType = rec.meta.type.toUpperCase();
+          const p = rec.payload;
+          if (rType === 'PAD') {
+            const cx = asNumber(p.centerX) ?? asNumber(p.x);
+            const cy = asNumber(p.centerY) ?? asNumber(p.y);
+            const defPad =
+              typeof p.defaultPad === 'object' && p.defaultPad !== null
+                ? (p.defaultPad as Record<string, unknown>)
+                : {};
+            const w = asNumber(defPad.width) ?? asNumber(p.width) ?? 30;
+            const h = asNumber(defPad.height) ?? asNumber(p.height) ?? 30;
+            const hole =
+              typeof p.hole === 'object' && p.hole !== null
+                ? (p.hole as Record<string, unknown>)
+                : undefined;
+            if (cx !== undefined && cy !== undefined) {
+              const rawShape = (asString(defPad.padType) ?? 'RECT').toUpperCase();
+              const shape: FootprintPadDef['shape'] =
+                rawShape === 'ELLIPSE' || rawShape === 'ROUND'
+                  ? 'ELLIPSE'
+                  : rawShape === 'OVAL'
+                    ? 'OVAL'
+                    : rawShape === 'POLYGON'
+                      ? 'POLYGON'
+                      : 'RECT';
+              pads.push({
+                num: asString(p.num) ?? '',
+                x: cx,
+                y: cy,
+                angle: asNumber(p.padAngle) ?? 0,
+                layerId: asNumber(p.layerId) ?? 1,
+                shape,
+                width: w,
+                height: h,
+                holeWidth: hole ? asNumber(hole.width) : undefined,
+                holeHeight: hole ? asNumber(hole.height) : undefined,
+              });
+            }
+          } else if (rType === 'POLY') {
+            const layerId = asNumber(p.layerId) ?? 3;
+            // Keep TopSilk(3), BottomSilk(4), Document/Assembly(48/49)
+            if (layerId === 3 || layerId === 4 || layerId === 48 || layerId === 49) {
+              const { points, closed } = parseEasyEdaPathToPoints(p.path);
+              if (points.length >= 2) {
+                polylines.push({
+                  layerId,
+                  width: asNumber(p.width) ?? 6,
+                  closed,
+                  points,
+                });
+              }
+            }
+          }
+        }
+
+        const fpDef: PcbFootprintDef = {
+          uuid: sec.docUuid,
+          title: metaRec ? asString(metaRec.payload.title) : undefined,
+          pads,
+          polylines,
+        };
+        pcb.footprints.set(sec.docUuid, fpDef);
+        continue;
+      }
+
       if (sec.docType !== 'DEVICE' || !sec.docUuid) continue;
       const metaRec = sec.activeRecords.get('META');
       if (!metaRec) continue;
@@ -394,6 +489,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           sec.docType === 'PCB' && pcbX !== undefined && pcbY !== undefined
             ? {
                 recordId,
+                footprintUuid: attrValues.get('Footprint'),
                 x: pcbX,
                 y: pcbY,
                 angle: asNumber(p.angle) ?? asNumber(p.rotation),

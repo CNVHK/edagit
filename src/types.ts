@@ -37,11 +37,39 @@ export interface ParseDiagnostic {
 
 export interface ComponentPcbPlacement {
   recordId: string;
+  footprintUuid?: string;
   x: number;
   y: number;
   angle?: number;
   layerId?: number;
   filePath: string;
+}
+
+export interface FootprintPadDef {
+  num: string;
+  x: number;
+  y: number;
+  angle: number;
+  layerId: number;
+  shape: 'RECT' | 'ELLIPSE' | 'OVAL' | 'POLYGON';
+  width: number;
+  height: number;
+  holeWidth?: number;
+  holeHeight?: number;
+}
+
+export interface FootprintPolylineDef {
+  layerId: number;
+  width: number;
+  closed: boolean;
+  points: Array<{ x: number; y: number }>;
+}
+
+export interface PcbFootprintDef {
+  uuid: string;
+  title?: string;
+  pads: FootprintPadDef[];
+  polylines: FootprintPolylineDef[];
 }
 
 export interface ComponentEntity {
@@ -98,6 +126,7 @@ export interface PcbGeometry {
   outlines: Map<string, PcbOutlineEntity>;
   tracks: Map<string, PcbTrackEntity>;
   vias: Map<string, PcbViaEntity>;
+  footprints: Map<string, PcbFootprintDef>;
 }
 
 export interface NetEntity {
