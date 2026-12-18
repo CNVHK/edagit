@@ -1,0 +1,131 @@
+import chalk from 'chalk';
+import type { GuardReport, SemanticDiff } from '../types.js';
+
+export function formatDiffTerminal(diff: SemanticDiff): string {
+  const lines: string[] = [];
+  lines.push(chalk.bold(`\nedagit Semantic Diff (${diff.baseLabel} -> ${diff.targetLabel})`));
+  lines.push(
+    chalk.gray(
+      `Components: +${diff.summary.componentsAdded} -${diff.summary.componentsRemoved} ~${diff.summary.componentsModified} | ` +
+        `Nets: +${diff.summary.netsAdded} -${diff.summary.netsRemoved} ~${diff.summary.netsModified} | ` +
+        `Rules: ${diff.summary.rulesChanged} (${diff.summary.rulesDowngraded} downgraded)`,
+    ),
+  );
+
+  if (diff.components.length > 0) {
+    lines.push(chalk.cyan('\n[Components]'));
+    for (const c of diff.components) {
+      if (c.kind === 'added') {
+        lines.push(
+          chalk.green(
+            `  + ${c.designator} (${c.after?.value ?? ''}, ${c.after?.footprint ?? 'no-fp'}, ${c.after?.lcscPart ?? 'no-LCSC'})`,
+          ),
+        );
+      } else if (c.kind === 'removed') {
+        lines.push(chalk.red(`  - ${c.designator} (${c.before?.value ?? ''})`));
+      } else {
+        const desc = c.changes
+          .map((ch) => `${ch.field}: ${JSON.stringify(ch.before)} -> ${JSON.stringify(ch.after)}`)
+          .join(', ');
+        lines.push(chalk.yellow(`  ~ ${c.designator}: ${desc}`));
+      }
+    }
+  }
+
+  if (diff.nets.length > 0) {
+    lines.push(chalk.cyan('\n[Nets]'));
+    for (const n of diff.nets) {
+      if (n.kind === 'added') {
+        lines.push(chalk.green(`  + ${n.name} (${n.addedPins.join(', ')})`));
+      } else if (n.kind === 'removed') {
+        lines.push(chalk.red(`  - ${n.name} (${n.removedPins.join(', ')})`));
+      } else {
+        const parts: string[] = [];
+        if (n.addedPins.length > 0) parts.push(`+${n.addedPins.join(',')}`);
+        if (n.removedPins.length > 0) parts.push(`-${n.removedPins.join(',')}`);
+        lines.push(chalk.yellow(`  ~ ${n.name}: ${parts.join(' ')}`));
+      }
+    }
+  }
+
+  if (diff.rules.length > 0) {
+    lines.push(chalk.cyan('\n[Design Rules]'));
+    for (const r of diff.rules) {
+      const tag = r.downgraded ? chalk.bgRed.white(' DOWNGRADED ') : '';
+      lines.push(
+        `  ~ ${r.key}: ${String(r.before?.value ?? 'none')} -> ${String(r.after?.value ?? 'removed')} ${tag}`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export function formatDiffMarkdown(diff: SemanticDiff): string {
+  const lines: string[] = [];
+  lines.push(`## edagit Hardware Semantic Diff (\`${diff.baseLabel}\` -> \`${diff.targetLabel}\`)`);
+  lines.push('');
+  lines.push(
+    `- **Components**: +${diff.summary.componentsAdded} / -${diff.summary.componentsRemoved} / ~${diff.summary.componentsModified}`,
+  );
+  lines.push(
+    `- **Nets**: +${diff.summary.netsAdded} / -${diff.summary.netsRemoved} / ~${diff.summary.netsModified}`,
+  );
+  lines.push(
+    `- **Design Rules**: ${diff.summary.rulesChanged} changed (${diff.summary.rulesDowngraded} downgraded)`,
+  );
+
+  if (diff.components.length > 0) {
+    lines.push('\n### Components\n');
+    lines.push('| Status | Designator | Detail |');
+    lines.push('| :--- | :--- | :--- |');
+    for (const c of diff.components) {
+      const detail =
+        c.kind === 'added'
+          ? `${c.after?.value ?? ''} (${c.after?.lcscPart ?? 'missing LCSC'})`
+          : c.kind === 'removed'
+            ? `${c.before?.value ?? ''}`
+            : c.changes.map((ch) => `${ch.field}: \`${String(ch.before)}\` -> \`${String(ch.after)}\``).join('<br>');
+      lines.push(`| **${c.kind.toUpperCase()}** | \`${c.designator}\` | ${detail} |`);
+    }
+  }
+
+  if (diff.nets.length > 0) {
+    lines.push('\n### Nets\n');
+    lines.push('| Status | Net | Pins Delta |');
+    lines.push('| :--- | :--- | :--- |');
+    for (const n of diff.nets) {
+      const delta = [
+        n.addedPins.length ? `+ ${n.addedPins.join(', ')}` : '',
+        n.removedPins.length ? `- ${n.removedPins.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join(' / ');
+      lines.push(`| **${n.kind.toUpperCase()}** | \`${n.name}\` | ${delta} |`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export function formatGuardTerminal(report: GuardReport): string {
+  const lines: string[] = [];
+  const badge = report.passed
+    ? chalk.bgGreen.black(' PASS ')
+    : chalk.bgRed.white(' BLOCKED ');
+  lines.push(`\n${badge} edagit Guard Check (${report.violations.length} finding(s))`);
+
+  for (const v of report.violations) {
+    const icon = v.severity === 'error' ? chalk.red('✖') : chalk.yellow('⚠');
+    lines.push(`  ${icon} [${v.ruleId}] ${v.message}`);
+  }
+
+  if (report.suggestedCommands.length > 0) {
+    lines.push(chalk.cyan('\nSuggested Scoped Rollback Commands:'));
+    for (const cmd of report.suggestedCommands) {
+      lines.push(chalk.white(`  $ ${cmd}`));
+    }
+  }
+
+  return lines.join('\n');
+}

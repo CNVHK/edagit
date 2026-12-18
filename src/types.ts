@@ -1,0 +1,180 @@
+export interface V3LogMeta {
+  type: string;
+  id: string;
+  ticket: number;
+  action?: 'upsert' | 'delete';
+  deleted?: boolean;
+  author?: string;
+  timestamp?: string;
+}
+
+export interface V3LogRecord {
+  meta: V3LogMeta;
+  payload: Record<string, unknown>;
+  filePath: string;
+  lineNumber: number;
+}
+
+export interface ParseDiagnostic {
+  severity: 'error' | 'warning';
+  code: string;
+  filePath: string;
+  lineNumber?: number;
+  message: string;
+}
+
+export interface ComponentEntity {
+  recordId: string;
+  designator: string;
+  value: string;
+  footprint?: string;
+  lcscPart?: string;
+  module?: string;
+  sheet?: string;
+  x?: number;
+  y?: number;
+  rotation?: number;
+  filePath: string;
+  ticket: number;
+}
+
+export interface NetEntity {
+  recordId: string;
+  name: string;
+  pins: string[];
+  module?: string;
+  sheet?: string;
+  filePath: string;
+  ticket: number;
+}
+
+export interface DesignRuleEntity {
+  key: string;
+  value: number | string | boolean;
+  unit?: string;
+  filePath: string;
+}
+
+export interface FileLogState {
+  filePath: string;
+  maxTicket: number;
+  activeRecords: Map<string, V3LogRecord>;
+}
+
+export interface CircuitIR {
+  rootDir: string;
+  projectName: string;
+  components: Map<string, ComponentEntity>; // key: designator
+  nets: Map<string, NetEntity>; // key: net name
+  rules: Map<string, DesignRuleEntity>; // key: rule key
+  files: Map<string, FileLogState>; // key: relative file path
+  diagnostics: ParseDiagnostic[];
+}
+
+export interface FieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface ComponentChange {
+  designator: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: ComponentEntity;
+  after?: ComponentEntity;
+  changes: FieldChange[];
+}
+
+export interface NetChange {
+  name: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: NetEntity;
+  after?: NetEntity;
+  addedPins: string[];
+  removedPins: string[];
+}
+
+export interface RuleChange {
+  key: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: DesignRuleEntity;
+  after?: DesignRuleEntity;
+  downgraded: boolean;
+}
+
+export interface SemanticDiff {
+  baseLabel: string;
+  targetLabel: string;
+  components: ComponentChange[];
+  nets: NetChange[];
+  rules: RuleChange[];
+  summary: {
+    componentsAdded: number;
+    componentsRemoved: number;
+    componentsModified: number;
+    netsAdded: number;
+    netsRemoved: number;
+    netsModified: number;
+    rulesChanged: number;
+    rulesDowngraded: number;
+  };
+}
+
+export interface ModuleRuleConfig {
+  components?: string[];
+  nets?: string[];
+  sheets?: string[];
+}
+
+export interface GuardPolicy {
+  version: number;
+  modules: Record<string, ModuleRuleConfig>;
+  lockedModules: string[];
+  allowedModules?: string[];
+  checks: {
+    preventScopeViolation: boolean;
+    preventNetDisconnect: boolean;
+    preventDanglingNets: boolean;
+    preventRuleDowngrade: boolean;
+    requireBomMetadata: boolean;
+  };
+}
+
+export interface GuardViolation {
+  ruleId:
+    | 'scope-violation'
+    | 'net-integrity'
+    | 'rule-downgrade'
+    | 'bom-hygiene'
+    | 'parse-error'
+    | 'policy-error';
+  severity: 'error' | 'warning';
+  entityType: 'component' | 'net' | 'rule' | 'file' | 'policy';
+  entityId: string;
+  module?: string;
+  message: string;
+  suggestedRollback?: string;
+}
+
+export interface GuardReport {
+  passed: boolean;
+  violations: GuardViolation[];
+  suggestedCommands: string[];
+  diff: SemanticDiff;
+}
+
+export interface RollbackScope {
+  module?: string;
+  components?: string[];
+  nets?: string[];
+  rules?: boolean;
+}
+
+export interface RollbackResult {
+  dryRun: boolean;
+  restoredComponents: string[];
+  restoredNets: string[];
+  restoredRules: string[];
+  writtenRecords: number;
+  touchedFiles: string[];
+}

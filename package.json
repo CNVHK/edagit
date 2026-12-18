@@ -1,0 +1,45 @@
+{
+  "name": "edagit",
+  "version": "0.1.0",
+  "description": "Semantic Git diff, guardrail policy checks, and scoped rollback engine for EasyEDA Pro (.eprj3) and AI Agents.",
+  "type": "module",
+  "bin": {
+    "edagit": "./dist/cli/index.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "easyeda",
+    "eprj3",
+    "pcb",
+    "eda",
+    "git",
+    "diff",
+    "mcp",
+    "ai-agent",
+    "jlc"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "chalk": "^5.4.1",
+    "commander": "^13.1.0",
+    "yaml": "^2.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7"
+  }
+}
