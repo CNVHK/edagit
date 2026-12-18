@@ -5,9 +5,12 @@ import type {
   GuardPolicy,
   RollbackResult,
   RollbackScope,
+  UndoEntry,
+  UndoResult,
   V3LogRecord,
 } from '../types.js';
 import { formatV3LogLine, parseV3Log } from '../parser/v3log.js';
+import { parseEprj3Directory } from '../parser/eprj3.js';
 import { resolveComponentModule, resolveNetModule } from '../guard/policy.js';
 
 interface SectionPatchOp {
@@ -16,13 +19,72 @@ interface SectionPatchOp {
   targetRec?: V3LogRecord;
 }
 
+function getUndoRoot(projectDir: string): string {
+  return path.join(path.resolve(projectDir), '.edagit', 'undo');
+}
+
+function readUndoStack(projectDir: string): UndoEntry[] {
+  const stackPath = path.join(getUndoRoot(projectDir), 'stack.json');
+  if (!fs.existsSync(stackPath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(stackPath, 'utf8'));
+    return Array.isArray(parsed) ? (parsed as UndoEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeUndoStack(projectDir: string, stack: UndoEntry[]): void {
+  const undoRoot = getUndoRoot(projectDir);
+  fs.mkdirSync(undoRoot, { recursive: true });
+  fs.writeFileSync(path.join(undoRoot, 'stack.json'), `${JSON.stringify(stack, null, 2)}\n`, 'utf8');
+}
+
+function saveUndoBackup(
+  targetDir: string,
+  touchedFiles: string[],
+  restoredComponents: string[],
+  restoredNets: string[],
+  restoredRules: string[],
+): string {
+  const undoId = `undo-${Date.now()}`;
+  const backupDir = path.join(getUndoRoot(targetDir), undoId);
+  fs.mkdirSync(backupDir, { recursive: true });
+
+  for (const relPath of touchedFiles) {
+    const src = path.join(targetDir, relPath);
+    if (fs.existsSync(src)) {
+      const dst = path.join(backupDir, relPath);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
+  }
+
+  const stack = readUndoStack(targetDir);
+  stack.push({
+    undoId,
+    timestamp: new Date().toISOString(),
+    restoredComponents,
+    restoredNets,
+    restoredRules,
+    touchedFiles,
+  });
+  writeUndoStack(targetDir, stack);
+  return undoId;
+}
+
+export function listUndoHistory(targetDir: string): UndoEntry[] {
+  return readUndoStack(targetDir);
+}
+
 export function performScopedRollback(
   base: CircuitIR,
   target: CircuitIR,
   scope: RollbackScope,
-  options?: { policy?: GuardPolicy; dryRun?: boolean },
+  options?: { policy?: GuardPolicy; dryRun?: boolean; recordUndo?: boolean },
 ): RollbackResult {
   const dryRun = options?.dryRun ?? false;
+  const recordUndo = options?.recordUndo ?? true;
   const policy = options?.policy;
 
   const targetDesignators = new Set<string>(scope.components ?? []);
@@ -125,6 +187,9 @@ export function performScopedRollback(
   const touchedFiles: string[] = [];
   let writtenRecords = 0;
 
+  // Prepare candidate V3 file contents first so we can save undo backup before any mutation
+  const pendingWrites = new Map<string, string>();
+
   // Rebuild file by appending compensating lines to the exact DocumentSection with strictly ascending tickets
   for (const [relPath, ops] of opsByFile.entries()) {
     const fileState = target.files.get(relPath);
@@ -137,7 +202,6 @@ export function performScopedRollback(
       opsBySection.set(op.sectionIndex, list);
     }
 
-    const absPath = path.join(target.rootDir, relPath);
     const useTrailingPipe = fileState.sections.some((s) =>
       s.rawLines.some((l) => l.trimEnd().endsWith('|')),
     );
@@ -207,10 +271,7 @@ export function performScopedRollback(
       );
     }
 
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(absPath), { recursive: true });
-      fs.writeFileSync(absPath, candidateContent, 'utf8');
-    }
+    pendingWrites.set(relPath, candidateContent);
     writtenRecords += fileWritten;
     touchedFiles.push(relPath);
   }
@@ -233,7 +294,6 @@ export function performScopedRollback(
       const absPath = path.join(target.rootDir, relPath);
       const raw = fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8').trim() : '';
       if (raw.includes('||')) {
-        // V3 log format .ecfg: append compensating RULE records
         const parsed = parseV3Log(raw, relPath);
         const lines = raw.split(/\r?\n/);
         let nextTicket = parsed.state.maxTicket;
@@ -247,9 +307,7 @@ export function performScopedRollback(
             ),
           );
         }
-        if (!dryRun) {
-          fs.writeFileSync(absPath, `${lines.join('\n')}\n`, 'utf8');
-        }
+        pendingWrites.set(relPath, `${lines.join('\n')}\n`);
         writtenRecords += updates.length;
         if (!touchedFiles.includes(relPath)) touchedFiles.push(relPath);
         continue;
@@ -268,20 +326,97 @@ export function performScopedRollback(
           container[u.key] = u.baseVal;
         }
       }
-      if (!dryRun) {
-        fs.writeFileSync(absPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
-      }
+      pendingWrites.set(relPath, `${JSON.stringify(existing, null, 2)}\n`);
       writtenRecords += updates.length;
       if (!touchedFiles.includes(relPath)) touchedFiles.push(relPath);
     }
   }
 
+  let undoId: string | undefined;
+  if (!dryRun && pendingWrites.size > 0) {
+    if (recordUndo) {
+      undoId = saveUndoBackup(
+        target.rootDir,
+        touchedFiles,
+        restoredComponents,
+        restoredNets,
+        restoredRules,
+      );
+    }
+    for (const [relPath, content] of pendingWrites.entries()) {
+      const absPath = path.join(target.rootDir, relPath);
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      fs.writeFileSync(absPath, content, 'utf8');
+    }
+  }
+
   return {
     dryRun,
+    undoId,
     restoredComponents,
     restoredNets,
     restoredRules,
     writtenRecords,
     touchedFiles,
+  };
+}
+
+/**
+ * Undo a previous scoped rollback by replaying the pre-rollback entities back with strictly ascending V3 tickets.
+ * This guarantees EasyEDA Pro desktop client live-sync picks up the restoration cleanly without losing other edits.
+ */
+export function undoLastRollback(
+  targetDir: string,
+  options?: { undoId?: string; dryRun?: boolean },
+): UndoResult {
+  const absTarget = path.resolve(targetDir);
+  const dryRun = options?.dryRun ?? false;
+  const stack = readUndoStack(absTarget);
+
+  if (stack.length === 0) {
+    throw new Error(`No rollback history found in ${absTarget}.`);
+  }
+
+  const idx = options?.undoId
+    ? stack.findIndex((e) => e.undoId === options.undoId)
+    : stack.length - 1;
+  if (idx === -1) {
+    throw new Error(`Undo entry '${options?.undoId}' not found.`);
+  }
+
+  const entry = stack[idx]!;
+  const backupDir = path.join(getUndoRoot(absTarget), entry.undoId);
+  if (!fs.existsSync(backupDir)) {
+    throw new Error(`Backup files for '${entry.undoId}' are missing at ${backupDir}.`);
+  }
+
+  const preRollbackIR = parseEprj3Directory(backupDir);
+  const currentIR = parseEprj3Directory(absTarget);
+
+  const res = performScopedRollback(
+    preRollbackIR,
+    currentIR,
+    {
+      components: entry.restoredComponents,
+      nets: entry.restoredNets,
+      rules: entry.restoredRules.length > 0,
+    },
+    { dryRun, recordUndo: false },
+  );
+
+  if (!dryRun) {
+    stack.splice(idx, 1);
+    writeUndoStack(absTarget, stack);
+    fs.rmSync(backupDir, { recursive: true, force: true });
+  }
+
+  return {
+    dryRun,
+    undoId: entry.undoId,
+    revertedComponents: res.restoredComponents,
+    revertedNets: res.restoredNets,
+    revertedRules: res.restoredRules,
+    writtenRecords: res.writtenRecords,
+    touchedFiles: res.touchedFiles,
   };
 }

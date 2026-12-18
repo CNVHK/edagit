@@ -188,9 +188,29 @@ export interface RollbackScope {
 
 export interface RollbackResult {
   dryRun: boolean;
+  undoId?: string;
   restoredComponents: string[];
   restoredNets: string[];
   restoredRules: string[];
+  writtenRecords: number;
+  touchedFiles: string[];
+}
+
+export interface UndoEntry {
+  undoId: string;
+  timestamp: string;
+  restoredComponents: string[];
+  restoredNets: string[];
+  restoredRules: string[];
+  touchedFiles: string[];
+}
+
+export interface UndoResult {
+  dryRun: boolean;
+  undoId: string;
+  revertedComponents: string[];
+  revertedNets: string[];
+  revertedRules: string[];
   writtenRecords: number;
   touchedFiles: string[];
 }

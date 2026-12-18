@@ -11,6 +11,7 @@ import {
   performScopedRollback,
   renderHtmlDiffReport,
   resolveSnapshot,
+  undoLastRollback,
   type GuardPolicy,
 } from '../src/index.js';
 
@@ -70,8 +71,9 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
       `{"type":"ATTR","ticket":${p1MaxTicket + 2},"id":"edagit_ai_u1_val"}||{"key":"Value","value":"WRONG_MCU","parentId":"${u1.recordId}"}|`,
     ].join('\n');
 
-    const orig = fs.readFileSync(p1Path, 'utf8');
-    fs.writeFileSync(p1Path, `${orig.trimEnd()}|\n${aiMutations}\n`, 'utf8');
+    const orig = fs.readFileSync(p1Path, 'utf8').trimEnd();
+    const sep = orig.endsWith('|') ? '\n' : '|\n';
+    fs.writeFileSync(p1Path, `${orig}${sep}${aiMutations}\n`, 'utf8');
 
     const policy: GuardPolicy = {
       version: 1,
@@ -108,12 +110,21 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     // 3. Surgical rollback restores U1 while keeping R1's 4.7k update intact
     const rb = performScopedRollback(snapIR, targetIR, { module: 'mcu' }, { policy });
     expect(rb.restoredComponents).toEqual(['U1']);
+    expect(rb.undoId).toBeDefined();
 
     const afterIR = parseEprj3Directory(workDir);
     expect(afterIR.diagnostics).toHaveLength(0);
     expect(afterIR.components.get('U1')?.value).toBe('立创·ESP32S3开发板');
     expect(afterIR.components.get('R1')?.value).toBe('4.7k');
     expect(evaluateGuard(snapIR, afterIR, policy).passed).toBe(true);
+
+    // 4. Undo rollback re-applies U1's pre-rollback state with ascending tickets (live-sync safe)
+    const undoRes = undoLastRollback(workDir);
+    expect(undoRes.revertedComponents).toEqual(['U1']);
+    const afterUndoIR = parseEprj3Directory(workDir);
+    expect(afterUndoIR.diagnostics).toHaveLength(0);
+    expect(afterUndoIR.components.get('U1')?.value).toBe('WRONG_MCU');
+    expect(afterUndoIR.components.get('R1')?.value).toBe('4.7k');
   });
 
   it('resolves real Git HEAD commit snapshots on real 1MB+ project without touching working tree', () => {
@@ -127,10 +138,11 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     const p1Path = path.join(repoDir, 'sch/Schematic1/P1.esch2');
     const ir0 = parseEprj3Directory(repoDir);
     const maxT = ir0.files.get('sch/Schematic1/P1.esch2')!.sections.at(-1)!.maxTicket;
-    const orig = fs.readFileSync(p1Path, 'utf8');
+    const orig = fs.readFileSync(p1Path, 'utf8').trimEnd();
+    const sep = orig.endsWith('|') ? '\n' : '|\n';
     fs.writeFileSync(
       p1Path,
-      `${orig.trimEnd()}|\n{"type":"COMPONENT","ticket":${maxT + 1},"id":"c_r99"}||{"x":700,"y":500}|\n{"type":"ATTR","ticket":${maxT + 2},"id":"a_r99_d"}||{"key":"Designator","value":"R99","parentId":"c_r99"}|\n{"type":"ATTR","ticket":${maxT + 3},"id":"a_r99_v"}||{"key":"Value","value":"100k","parentId":"c_r99"}|\n`,
+      `${orig}${sep}{"type":"COMPONENT","ticket":${maxT + 1},"id":"c_r99"}||{"x":700,"y":500}|\n{"type":"ATTR","ticket":${maxT + 2},"id":"a_r99_d"}||{"key":"Designator","value":"R99","parentId":"c_r99"}|\n{"type":"ATTR","ticket":${maxT + 3},"id":"a_r99_v"}||{"key":"Value","value":"100k","parentId":"c_r99"}|\n`,
       'utf8',
     );
 

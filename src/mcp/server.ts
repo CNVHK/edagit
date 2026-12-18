@@ -3,7 +3,7 @@ import { parseEprj3Directory } from '../parser/eprj3.js';
 import { diffCircuits } from '../diff/engine.js';
 import { loadGuardPolicy } from '../guard/policy.js';
 import { evaluateGuard } from '../guard/engine.js';
-import { performScopedRollback } from '../rollback/engine.js';
+import { performScopedRollback, undoLastRollback } from '../rollback/engine.js';
 import { createCheckpoint, resolveSnapshot } from '../vcs/git.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
@@ -82,6 +82,19 @@ const TOOLS = [
         dryRun: { type: 'boolean', description: 'Preview rollback without writing files' },
       },
       required: ['base', 'targetDir'],
+    },
+  },
+  {
+    name: 'eda_undo_rollback',
+    description: 'Undo the most recent scoped rollback on target .eprj3 directory (or a specific undoId), re-applying entities with ascending V3 tickets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetDir: { type: 'string', description: 'Target .eprj3 project directory' },
+        undoId: { type: 'string', description: 'Optional specific undoId to revert' },
+        dryRun: { type: 'boolean', description: 'Preview undo without writing files' },
+      },
+      required: ['targetDir'],
     },
   },
 ];
@@ -175,6 +188,13 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
     } finally {
       baseSnap.cleanup();
     }
+  }
+
+  if (name === 'eda_undo_rollback') {
+    return undoLastRollback(String(args.targetDir), {
+      undoId: typeof args.undoId === 'string' ? args.undoId : undefined,
+      dryRun: Boolean(args.dryRun),
+    });
   }
 
   throw new Error(`Unknown MCP tool: ${name}`);

@@ -7,7 +7,11 @@ import { parseEprj3Directory } from '../parser/eprj3.js';
 import { diffCircuits } from '../diff/engine.js';
 import { loadGuardPolicy } from '../guard/policy.js';
 import { evaluateGuard } from '../guard/engine.js';
-import { performScopedRollback } from '../rollback/engine.js';
+import {
+  listUndoHistory,
+  performScopedRollback,
+  undoLastRollback,
+} from '../rollback/engine.js';
 import {
   formatDiffMarkdown,
   formatDiffTerminal,
@@ -276,11 +280,60 @@ program
               `${result.restoredComponents.length} component(s), ` +
               `${result.restoredNets.length} net(s), ` +
               `${result.restoredRules.length} rule(s) restored ` +
-              `(${result.writtenRecords} compensating record(s) written).`,
+              `(${result.writtenRecords} compensating record(s) written` +
+              `${result.undoId ? `, undoId: ${result.undoId}` : ''}).`,
           );
         }
       } finally {
         baseSnap.cleanup();
+      }
+    },
+  );
+
+program
+  .command('undo')
+  .description('Undo the most recent scoped rollback (or a specific undoId) with ascending V3 tickets')
+  .argument('[targetDir]', 'Target .eprj3 project directory', '.')
+  .option('--id <undoId>', 'Specific undo entry ID to revert')
+  .option('-l, --list', 'List available rollback undo history')
+  .option('--dry-run', 'Preview undo without writing files')
+  .option('--json', 'Output JSON summary')
+  .action(
+    (
+      targetDir: string,
+      opts: { id?: string; list?: boolean; dryRun?: boolean; json?: boolean },
+    ) => {
+      if (opts.list) {
+        const history = listUndoHistory(targetDir);
+        if (opts.json) {
+          console.log(JSON.stringify(history, null, 2));
+        } else if (history.length === 0) {
+          console.log('(no rollback history)');
+        } else {
+          for (const h of history) {
+            console.log(
+              `${h.undoId} (${h.timestamp}) — components: [${h.restoredComponents.join(', ')}], nets: [${h.restoredNets.join(', ')}]`,
+            );
+          }
+        }
+        return;
+      }
+
+      const result = undoLastRollback(targetDir, {
+        undoId: opts.id,
+        dryRun: opts.dryRun,
+      });
+
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(
+          `${result.dryRun ? '[DRY-RUN] ' : ''}Undo complete (${result.undoId}): ` +
+            `${result.revertedComponents.length} component(s), ` +
+            `${result.revertedNets.length} net(s), ` +
+            `${result.revertedRules.length} rule(s) re-applied ` +
+            `(${result.writtenRecords} compensating record(s) written).`,
+        );
       }
     },
   );
