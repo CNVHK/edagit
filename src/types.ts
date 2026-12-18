@@ -243,6 +243,8 @@ export interface SemanticDiff {
     rulesChanged: number;
     rulesDowngraded: number;
     pcbOutlinesChanged: number;
+    pcbRoutesAdded: number;
+    pcbRoutesRemoved: number;
     pcbTracksAdded: number;
     pcbTracksRemoved: number;
     pcbViasAdded: number;

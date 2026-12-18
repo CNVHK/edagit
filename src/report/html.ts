@@ -515,7 +515,7 @@ export function renderHtmlDiffReport(
       <div class="summary-strip">
         <span>器件 <strong>+${diff.summary.componentsAdded} / -${diff.summary.componentsRemoved} / ~${diff.summary.componentsModified}</strong></span>
         <span>网络 <strong>+${diff.summary.netsAdded} / -${diff.summary.netsRemoved} / ~${diff.summary.netsModified}</strong></span>
-        <span>走线/过孔 <strong>+${diff.summary.pcbTracksAdded}/-${diff.summary.pcbTracksRemoved} · +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved}</strong></span>
+        <span>走线/过孔 <strong>+${diff.summary.pcbRoutesAdded}/-${diff.summary.pcbRoutesRemoved} (${diff.summary.pcbTracksAdded} seg) · +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved}</strong></span>
         <span>规则 <strong>${diff.summary.rulesChanged}</strong></span>
       </div>
     </header>

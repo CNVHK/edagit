@@ -5,10 +5,46 @@ import type {
   NetChange,
   PcbOutlineChange,
   PcbTrackChange,
+  PcbTrackEntity,
   PcbViaChange,
   RuleChange,
   SemanticDiff,
 } from '../types.js';
+
+/**
+ * Group connected PCB LINE segments sharing the same layer + net + endpoint
+ * into engineer-intuitive logical routes (chains).
+ */
+function countConnectedRoutes(tracks: PcbTrackEntity[]): number {
+  if (tracks.length === 0) return 0;
+  const parent = tracks.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+
+  const ptKey = (t: PcbTrackEntity, x: number, y: number) =>
+    `${t.layerId}|${t.netName ?? ''}|${Math.round(x * 10)}:${Math.round(y * 10)}`;
+
+  const endpointOwner = new Map<string, number>();
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i]!;
+    for (const k of [ptKey(t, t.x1, t.y1), ptKey(t, t.x2, t.y2)]) {
+      const prev = endpointOwner.get(k);
+      if (prev !== undefined) {
+        union(prev, i);
+      } else {
+        endpointOwner.set(k, i);
+      }
+    }
+  }
+
+  const roots = new Set<number>();
+  for (let i = 0; i < tracks.length; i++) roots.add(find(i));
+  return roots.size;
+}
 
 const DOWNGRADE_LOWER_IS_LOOSER_KEYS = [
   'mintrackwidth',
@@ -200,6 +236,12 @@ export function diffCircuits(
       rulesChanged: ruleChanges.length,
       rulesDowngraded: ruleChanges.filter((r) => r.downgraded).length,
       pcbOutlinesChanged: outlineChanges.length,
+      pcbRoutesAdded: countConnectedRoutes(
+        trackChanges.filter((t) => t.kind === 'added' && t.after).map((t) => t.after!),
+      ),
+      pcbRoutesRemoved: countConnectedRoutes(
+        trackChanges.filter((t) => t.kind === 'removed' && t.before).map((t) => t.before!),
+      ),
       pcbTracksAdded: trackChanges.filter((t) => t.kind === 'added').length,
       pcbTracksRemoved: trackChanges.filter((t) => t.kind === 'removed').length,
       pcbViasAdded: viaChanges.filter((v) => v.kind === 'added').length,

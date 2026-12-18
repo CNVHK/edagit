@@ -75,7 +75,7 @@ export function formatDiffTerminal(diff: SemanticDiff): string {
     }
     if (diff.pcb.tracks.length > 0) {
       lines.push(
-        `  Tracks: +${diff.summary.pcbTracksAdded} / -${diff.summary.pcbTracksRemoved} (${diff.pcb.tracks.length} total delta)`,
+        `  Routes: +${diff.summary.pcbRoutesAdded} / -${diff.summary.pcbRoutesRemoved} (${diff.summary.pcbTracksAdded} added / ${diff.summary.pcbTracksRemoved} removed segments)`,
       );
     }
     if (diff.pcb.vias.length > 0) {
@@ -107,7 +107,7 @@ export function formatDiffMarkdown(diff: SemanticDiff): string {
     diff.pcb.vias.length > 0
   ) {
     lines.push(
-      `- **PCB Geometry**: Outlines changed: ${diff.summary.pcbOutlinesChanged}, Tracks: +${diff.summary.pcbTracksAdded}/-${diff.summary.pcbTracksRemoved}, Vias: +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved}`,
+      `- **PCB Geometry**: Outlines changed: ${diff.summary.pcbOutlinesChanged}, Routes: +${diff.summary.pcbRoutesAdded}/-${diff.summary.pcbRoutesRemoved} (${diff.summary.pcbTracksAdded}/-${diff.summary.pcbTracksRemoved} segments), Vias: +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved}`,
     );
   }
 
