@@ -13,6 +13,10 @@ import {
   formatDiffTerminal,
   formatGuardTerminal,
 } from '../report/formatter.js';
+import { renderHtmlDiffReport } from '../report/html.js';
+import { createCheckpoint, listCheckpoints, resolveSnapshot } from '../vcs/git.js';
+import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
+import { startMcpStdioServer } from '../mcp/server.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
 
 const program = new Command();
@@ -20,9 +24,26 @@ const program = new Command();
 program
   .name('edagit')
   .description(
-    'Semantic Git diff, guardrail policy checks, and scoped rollback engine for EasyEDA Pro (.eprj3).',
+    'Semantic Git diff, guardrail policy checks, scoped rollback, and MCP server for EasyEDA Pro (.eprj3).',
   )
-  .version('0.1.0');
+  .version('0.2.0');
+
+program
+  .command('doctor')
+  .description('Check local Git and EasyEDA Pro CLI (lceda-pro / easyeda-pro) availability')
+  .action(() => {
+    const cli = detectEasyEdaCli();
+    console.log(
+      JSON.stringify(
+        {
+          node: process.version,
+          easyedaCli: cli,
+        },
+        null,
+        2,
+      ),
+    );
+  });
 
 program
   .command('init')
@@ -59,75 +80,136 @@ program
 
     const outPath = path.resolve(opts.output);
     fs.writeFileSync(outPath, YAML.stringify(template), 'utf8');
-    console.log(`Generated guard policy at ${outPath} (${Object.keys(modules).length} module(s) detected).`);
+    console.log(
+      `Generated guard policy at ${outPath} (${Object.keys(modules).length} module(s), ${ir.components.size} component(s), ${ir.nets.size} net(s)).`,
+    );
+  });
+
+program
+  .command('checkpoint')
+  .description('Create or list lightweight local checkpoints for an .eprj3 project')
+  .argument('[projectDir]', 'Path to .eprj3 project directory', '.')
+  .option('-n, --name <name>', 'Checkpoint name')
+  .option('-l, --list', 'List existing checkpoints')
+  .action((projectDir: string, opts: { name?: string; list?: boolean }) => {
+    if (opts.list) {
+      const list = listCheckpoints(projectDir);
+      console.log(list.length > 0 ? list.join('\n') : '(no checkpoints)');
+      return;
+    }
+    const cp = createCheckpoint(projectDir, opts.name);
+    console.log(`Created checkpoint: checkpoint:${cp.name} (${cp.dir})`);
   });
 
 program
   .command('diff')
-  .description('Compute four-dimensional circuit semantic diff between two .eprj3 directories')
-  .argument('<baseDir>', 'Base .eprj3 project directory')
-  .argument('<targetDir>', 'Target .eprj3 project directory')
+  .description('Compute circuit semantic diff between two directories, checkpoints, or Git refs')
+  .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD~1)')
+  .argument('[target]', 'Target directory, checkpoint:<name>, or Git ref', '.')
+  .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
   .option('--json', 'Output machine-readable JSON')
   .option('--md', 'Output PR-ready Markdown report')
-  .action((baseDir: string, targetDir: string, opts: { json?: boolean; md?: boolean }) => {
-    const base = parseEprj3Directory(baseDir);
-    const target = parseEprj3Directory(targetDir);
-    const diff = diffCircuits(base, target, {
-      baseLabel: path.basename(path.resolve(baseDir)),
-      targetLabel: path.basename(path.resolve(targetDir)),
-    });
+  .option('--html <file>', 'Write standalone interactive HTML visual diff report')
+  .action(
+    (
+      base: string,
+      target: string,
+      opts: { project: string; json?: boolean; md?: boolean; html?: string },
+    ) => {
+      const baseSnap = resolveSnapshot(base, opts.project);
+      const targetSnap = resolveSnapshot(target, opts.project);
+      try {
+        const baseIR = parseEprj3Directory(baseSnap.dir);
+        const targetIR = parseEprj3Directory(targetSnap.dir);
+        const diff = diffCircuits(baseIR, targetIR, {
+          baseLabel: baseSnap.label,
+          targetLabel: targetSnap.label,
+        });
 
-    if (opts.json) {
-      console.log(JSON.stringify({ diff, diagnostics: target.diagnostics }, null, 2));
-    } else if (opts.md) {
-      console.log(formatDiffMarkdown(diff));
-    } else {
-      console.log(formatDiffTerminal(diff));
-    }
-  });
+        if (opts.html) {
+          const html = renderHtmlDiffReport(baseIR, targetIR, diff);
+          const outPath = path.resolve(opts.html);
+          fs.writeFileSync(outPath, html, 'utf8');
+          console.log(`Wrote HTML visual diff report to ${outPath}`);
+        }
+
+        if (opts.json) {
+          console.log(JSON.stringify({ diff, diagnostics: targetIR.diagnostics }, null, 2));
+        } else if (opts.md) {
+          console.log(formatDiffMarkdown(diff));
+        } else {
+          console.log(formatDiffTerminal(diff));
+        }
+      } finally {
+        baseSnap.cleanup();
+        targetSnap.cleanup();
+      }
+    },
+  );
 
 program
   .command('check')
-  .description('Run guardrail policy & electrical integrity checks between base and target .eprj3 directories')
-  .argument('<baseDir>', 'Base .eprj3 project directory')
-  .argument('<targetDir>', 'Target .eprj3 project directory')
+  .description('Run guardrail policy & electrical integrity checks between base and target')
+  .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD)')
+  .argument('[target]', 'Target directory or Git ref', '.')
+  .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
   .option('-p, --policy <file>', 'Path to eda-guard.yaml policy file', 'eda-guard.yaml')
+  .option('--html <file>', 'Write standalone interactive HTML report with guardrail findings')
   .option('--json', 'Output machine-readable JSON report')
-  .action((baseDir: string, targetDir: string, opts: { policy: string; json?: boolean }) => {
-    const loaded = loadGuardPolicy(opts.policy);
-    if (!loaded.policy) {
-      if (opts.json) {
-        console.log(JSON.stringify({ passed: false, error: loaded.error }, null, 2));
-      } else {
-        console.error(`Policy Error: ${loaded.error}`);
+  .action(
+    (
+      base: string,
+      target: string,
+      opts: { project: string; policy: string; html?: string; json?: boolean },
+    ) => {
+      const loaded = loadGuardPolicy(opts.policy);
+      if (!loaded.policy) {
+        if (opts.json) {
+          console.log(JSON.stringify({ passed: false, error: loaded.error }, null, 2));
+        } else {
+          console.error(`Policy Error: ${loaded.error}`);
+        }
+        process.exitCode = 2;
+        return;
       }
-      process.exitCode = 2;
-      return;
-    }
 
-    const base = parseEprj3Directory(baseDir);
-    const target = parseEprj3Directory(targetDir);
-    const report = evaluateGuard(base, target, loaded.policy, {
-      baseRefLabel: baseDir,
-      targetRefLabel: targetDir,
-    });
+      const baseSnap = resolveSnapshot(base, opts.project);
+      const targetSnap = resolveSnapshot(target, opts.project);
+      try {
+        const baseIR = parseEprj3Directory(baseSnap.dir);
+        const targetIR = parseEprj3Directory(targetSnap.dir);
+        const report = evaluateGuard(baseIR, targetIR, loaded.policy, {
+          baseRefLabel: baseSnap.label,
+          targetRefLabel: targetSnap.label,
+        });
 
-    if (opts.json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(formatGuardTerminal(report));
-    }
+        if (opts.html) {
+          const html = renderHtmlDiffReport(baseIR, targetIR, report.diff, report);
+          const outPath = path.resolve(opts.html);
+          fs.writeFileSync(outPath, html, 'utf8');
+        }
 
-    if (!report.passed) {
-      process.exitCode = 1;
-    }
-  });
+        if (opts.json) {
+          console.log(JSON.stringify(report, null, 2));
+        } else {
+          console.log(formatGuardTerminal(report));
+        }
+
+        if (!report.passed) {
+          process.exitCode = 1;
+        }
+      } finally {
+        baseSnap.cleanup();
+        targetSnap.cleanup();
+      }
+    },
+  );
 
 program
   .command('rollback')
-  .description('Perform surgical scoped rollback on target .eprj3 directory from base directory')
-  .argument('<baseDir>', 'Base .eprj3 project directory to restore from')
-  .argument('<targetDir>', 'Target .eprj3 project directory to mutate')
+  .description('Perform surgical scoped rollback on target .eprj3 directory from base snapshot')
+  .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref to restore from')
+  .argument('[targetDir]', 'Target .eprj3 project directory on disk to mutate', '.')
   .option('-p, --policy <file>', 'Path to eda-guard.yaml policy file')
   .option('--scope <scope>', 'Module scope to rollback (e.g. module:mcu)')
   .option('--components <list>', 'Comma-separated designators to rollback (e.g. U1,R3)')
@@ -137,7 +219,7 @@ program
   .option('--json', 'Output JSON summary')
   .action(
     (
-      baseDir: string,
+      base: string,
       targetDir: string,
       opts: {
         policy?: string;
@@ -160,42 +242,55 @@ program
         policy = loaded.policy;
       }
 
-      const scope: RollbackScope = {
-        module: opts.scope?.startsWith('module:') ? opts.scope.slice('module:'.length) : opts.scope,
-        components: opts.components
-          ? opts.components
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : undefined,
-        nets: opts.nets
-          ? opts.nets
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : undefined,
-        rules: opts.rules,
-      };
+      const baseSnap = resolveSnapshot(base, targetDir);
+      try {
+        const scope: RollbackScope = {
+          module: opts.scope?.startsWith('module:') ? opts.scope.slice('module:'.length) : opts.scope,
+          components: opts.components
+            ? opts.components
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : undefined,
+          nets: opts.nets
+            ? opts.nets
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : undefined,
+          rules: opts.rules,
+        };
 
-      const base = parseEprj3Directory(baseDir);
-      const target = parseEprj3Directory(targetDir);
-      const result = performScopedRollback(base, target, scope, {
-        policy,
-        dryRun: opts.dryRun,
-      });
+        const baseIR = parseEprj3Directory(baseSnap.dir);
+        const targetIR = parseEprj3Directory(targetDir);
+        const result = performScopedRollback(baseIR, targetIR, scope, {
+          policy,
+          dryRun: opts.dryRun,
+        });
 
-      if (opts.json) {
-        console.log(JSON.stringify(result, null, 2));
-      } else {
-        console.log(
-          `${result.dryRun ? '[DRY-RUN] ' : ''}Rollback complete: ` +
-            `${result.restoredComponents.length} component(s), ` +
-            `${result.restoredNets.length} net(s), ` +
-            `${result.restoredRules.length} rule(s) restored ` +
-            `(${result.writtenRecords} compensating record(s) written).`,
-        );
+        if (opts.json) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          console.log(
+            `${result.dryRun ? '[DRY-RUN] ' : ''}Rollback complete: ` +
+              `${result.restoredComponents.length} component(s), ` +
+              `${result.restoredNets.length} net(s), ` +
+              `${result.restoredRules.length} rule(s) restored ` +
+              `(${result.writtenRecords} compensating record(s) written).`,
+          );
+        }
+      } finally {
+        baseSnap.cleanup();
       }
     },
   );
+
+const mcpCmd = program.command('mcp').description('Model Context Protocol (MCP) server for AI Agents');
+mcpCmd
+  .command('serve')
+  .description('Start edagit MCP stdio server')
+  .action(() => {
+    startMcpStdioServer();
+  });
 
 program.parse();

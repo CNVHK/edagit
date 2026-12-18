@@ -10,6 +10,12 @@ import type {
 import { formatV3LogLine, parseV3Log } from '../parser/v3log.js';
 import { resolveComponentModule, resolveNetModule } from '../guard/policy.js';
 
+interface SectionPatchOp {
+  sectionIndex: number;
+  baseRec?: V3LogRecord;
+  targetRec?: V3LogRecord;
+}
+
 export function performScopedRollback(
   base: CircuitIR,
   target: CircuitIR,
@@ -36,38 +42,59 @@ export function performScopedRollback(
     }
   }
 
-  // Group compensating V3 log records by relative file path
-  const appendsByFile = new Map<string, Array<{ baseRec?: V3LogRecord; targetRec?: V3LogRecord }>>();
+  const opsByFile = new Map<string, SectionPatchOp[]>();
   const restoredComponents: string[] = [];
   const restoredNets: string[] = [];
   const restoredRules: string[] = [];
 
-  const queueRecordRollback = (
-    filePath: string,
-    baseRec?: V3LogRecord,
-    targetRec?: V3LogRecord,
-  ) => {
-    const list = appendsByFile.get(filePath) ?? [];
-    list.push({ baseRec, targetRec });
-    appendsByFile.set(filePath, list);
+  const queueOp = (filePath: string, op: SectionPatchOp) => {
+    const list = opsByFile.get(filePath) ?? [];
+    list.push(op);
+    opsByFile.set(filePath, list);
   };
 
-  // 1. Components rollback
+  // 1. Components rollback (including EasyEDA Pro child ATTR records by parentId)
   for (const designator of targetDesignators) {
     const bComp = base.components.get(designator);
     const tComp = target.components.get(designator);
     const filePath = bComp?.filePath ?? tComp?.filePath;
     if (!filePath) continue;
 
-    const bRec = bComp ? base.files.get(filePath)?.activeRecords.get(bComp.recordId) : undefined;
-    const tRec = tComp ? target.files.get(filePath)?.activeRecords.get(tComp.recordId) : undefined;
+    const sectionIndex = tComp?.sectionIndex ?? bComp?.sectionIndex ?? 0;
+    const bSec = base.files.get(filePath)?.sections[bComp?.sectionIndex ?? sectionIndex];
+    const tSec = target.files.get(filePath)?.sections[sectionIndex];
+
+    const bRec = bComp ? bSec?.activeRecords.get(bComp.recordId) : undefined;
+    const tRec = tComp ? tSec?.activeRecords.get(tComp.recordId) : undefined;
+
+    let compTouched = false;
 
     if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
-      queueRecordRollback(filePath, bRec, tRec);
-      restoredComponents.push(designator);
+      queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
+      compTouched = true;
     } else if (!bRec && tRec) {
-      // Component was added out-of-scope in target -> soft delete it
-      queueRecordRollback(filePath, undefined, tRec);
+      queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
+      compTouched = true;
+    }
+
+    // Also reconcile child ATTR records belonging to this component
+    const allAttrIds = new Set<string>([
+      ...(bComp?.attrRecordIds ?? []),
+      ...(tComp?.attrRecordIds ?? []),
+    ]);
+    for (const attrId of allAttrIds) {
+      const bAttr = bSec?.activeRecords.get(attrId);
+      const tAttr = tSec?.activeRecords.get(attrId);
+      if (bAttr && (!tAttr || JSON.stringify(bAttr.payload) !== JSON.stringify(tAttr.payload))) {
+        queueOp(filePath, { sectionIndex, baseRec: bAttr, targetRec: tAttr });
+        compTouched = true;
+      } else if (!bAttr && tAttr) {
+        queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tAttr });
+        compTouched = true;
+      }
+    }
+
+    if (compTouched) {
       restoredComponents.push(designator);
     }
   }
@@ -79,14 +106,18 @@ export function performScopedRollback(
     const filePath = bNet?.filePath ?? tNet?.filePath;
     if (!filePath) continue;
 
-    const bRec = bNet ? base.files.get(filePath)?.activeRecords.get(bNet.recordId) : undefined;
-    const tRec = tNet ? target.files.get(filePath)?.activeRecords.get(tNet.recordId) : undefined;
+    const sectionIndex = tNet?.sectionIndex ?? bNet?.sectionIndex ?? 0;
+    const bSec = base.files.get(filePath)?.sections[bNet?.sectionIndex ?? sectionIndex];
+    const tSec = target.files.get(filePath)?.sections[sectionIndex];
+
+    const bRec = bNet ? bSec?.activeRecords.get(bNet.recordId) : undefined;
+    const tRec = tNet ? tSec?.activeRecords.get(tNet.recordId) : undefined;
 
     if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
-      queueRecordRollback(filePath, bRec, tRec);
+      queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
       restoredNets.push(netName);
     } else if (!bRec && tRec) {
-      queueRecordRollback(filePath, undefined, tRec);
+      queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
       restoredNets.push(netName);
     }
   }
@@ -94,51 +125,78 @@ export function performScopedRollback(
   const touchedFiles: string[] = [];
   let writtenRecords = 0;
 
-  // Apply V3 append-only compensating log lines with strict ascending ticket & self-validation
-  for (const [relPath, ops] of appendsByFile.entries()) {
-    const absPath = path.join(target.rootDir, relPath);
-    const currentContent = fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8') : '';
-    let nextTicket = target.files.get(relPath)?.maxTicket ?? 0;
+  // Rebuild file by appending compensating lines to the exact DocumentSection with strictly ascending tickets
+  for (const [relPath, ops] of opsByFile.entries()) {
+    const fileState = target.files.get(relPath);
+    if (!fileState) continue;
 
-    const newLines: string[] = [];
+    const opsBySection = new Map<number, SectionPatchOp[]>();
     for (const op of ops) {
-      nextTicket += 1;
-      if (op.baseRec) {
-        newLines.push(
-          formatV3LogLine(
-            {
-              type: op.baseRec.meta.type,
-              id: op.baseRec.meta.id,
-              ticket: nextTicket,
-              action: 'upsert',
-              author: 'edagit-rollback',
-            },
-            op.baseRec.payload,
-          ),
-        );
-      } else if (op.targetRec) {
-        newLines.push(
-          formatV3LogLine(
-            {
-              type: op.targetRec.meta.type,
-              id: op.targetRec.meta.id,
-              ticket: nextTicket,
-              action: 'delete',
-              deleted: true,
-              author: 'edagit-rollback',
-            },
-            {},
-          ),
-        );
+      const list = opsBySection.get(op.sectionIndex) ?? [];
+      list.push(op);
+      opsBySection.set(op.sectionIndex, list);
+    }
+
+    const absPath = path.join(target.rootDir, relPath);
+    const useTrailingPipe = fileState.sections.some((s) =>
+      s.rawLines.some((l) => l.trimEnd().endsWith('|')),
+    );
+
+    const rebuiltLines: string[] = [];
+    let fileWritten = 0;
+
+    for (const sec of fileState.sections) {
+      rebuiltLines.push(...sec.rawLines);
+      const secOps = opsBySection.get(sec.sectionIndex);
+      if (!secOps || secOps.length === 0) continue;
+
+      let nextTicket = sec.maxTicket;
+      // Ensure previous line in section has trailing pipe if file uses trailing pipes
+      if (useTrailingPipe && rebuiltLines.length > 0) {
+        const lastIdx = rebuiltLines.length - 1;
+        if (!rebuiltLines[lastIdx]!.trimEnd().endsWith('|')) {
+          rebuiltLines[lastIdx] = `${rebuiltLines[lastIdx]!.trimEnd()}|`;
+        }
+      }
+
+      for (const op of secOps) {
+        nextTicket += 1;
+        if (op.baseRec) {
+          rebuiltLines.push(
+            formatV3LogLine(
+              {
+                type: op.baseRec.meta.type,
+                id: op.baseRec.meta.id,
+                ticket: nextTicket,
+              },
+              op.baseRec.payload,
+              { trailingPipe: useTrailingPipe },
+            ),
+          );
+        } else if (op.targetRec) {
+          rebuiltLines.push(
+            formatV3LogLine(
+              {
+                type: op.targetRec.meta.type,
+                id: op.targetRec.meta.id,
+                ticket: nextTicket,
+                deleted: true,
+                action: 'delete',
+              },
+              {},
+              { trailingPipe: useTrailingPipe },
+            ),
+          );
+        }
+        fileWritten += 1;
       }
     }
 
-    if (newLines.length === 0) continue;
+    if (fileWritten === 0) continue;
 
-    const separator = currentContent.length > 0 && !currentContent.endsWith('\n') ? '\n' : '';
-    const candidateContent = `${currentContent}${separator}${newLines.join('\n')}\n`;
+    const candidateContent = `${rebuiltLines.join('\n')}\n`;
 
-    // Self-check before writing to disk
+    // Self-verification before writing to disk
     const verify = parseV3Log(candidateContent, relPath);
     const hasFatalParseError = verify.diagnostics.some((d) => d.severity === 'error');
     if (hasFatalParseError) {
@@ -153,7 +211,7 @@ export function performScopedRollback(
       fs.mkdirSync(path.dirname(absPath), { recursive: true });
       fs.writeFileSync(absPath, candidateContent, 'utf8');
     }
-    writtenRecords += newLines.length;
+    writtenRecords += fileWritten;
     touchedFiles.push(relPath);
   }
 
@@ -173,9 +231,31 @@ export function performScopedRollback(
     for (const [relPath, updates] of rulesByFile.entries()) {
       if (!relPath.endsWith('.ecfg')) continue;
       const absPath = path.join(target.rootDir, relPath);
-      const existing = fs.existsSync(absPath)
-        ? (JSON.parse(fs.readFileSync(absPath, 'utf8')) as Record<string, unknown>)
-        : {};
+      const raw = fs.existsSync(absPath) ? fs.readFileSync(absPath, 'utf8').trim() : '';
+      if (raw.includes('||')) {
+        // V3 log format .ecfg: append compensating RULE records
+        const parsed = parseV3Log(raw, relPath);
+        const lines = raw.split(/\r?\n/);
+        let nextTicket = parsed.state.maxTicket;
+        for (const u of updates) {
+          nextTicket += 1;
+          lines.push(
+            formatV3LogLine(
+              { type: 'RULE', id: u.key, ticket: nextTicket },
+              { key: u.key, value: u.baseVal },
+              { trailingPipe: true },
+            ),
+          );
+        }
+        if (!dryRun) {
+          fs.writeFileSync(absPath, `${lines.join('\n')}\n`, 'utf8');
+        }
+        writtenRecords += updates.length;
+        if (!touchedFiles.includes(relPath)) touchedFiles.push(relPath);
+        continue;
+      }
+
+      const existing = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
       const container =
         typeof existing.rules === 'object' && existing.rules !== null
           ? (existing.rules as Record<string, unknown>)

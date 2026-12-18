@@ -1,0 +1,260 @@
+import readline from 'node:readline';
+import { parseEprj3Directory } from '../parser/eprj3.js';
+import { diffCircuits } from '../diff/engine.js';
+import { loadGuardPolicy } from '../guard/policy.js';
+import { evaluateGuard } from '../guard/engine.js';
+import { performScopedRollback } from '../rollback/engine.js';
+import { createCheckpoint, resolveSnapshot } from '../vcs/git.js';
+import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
+import type { GuardPolicy, RollbackScope } from '../types.js';
+
+interface JsonRpcRequest {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+const TOOLS = [
+  {
+    name: 'eda_project_summary',
+    description: 'Inspect an EasyEDA Pro (.eprj3) project directory and return its components, nets, rules, and parse diagnostics.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectDir: { type: 'string', description: 'Path to .eprj3 project directory' },
+      },
+      required: ['projectDir'],
+    },
+  },
+  {
+    name: 'eda_checkpoint',
+    description: 'Create a lightweight local checkpoint of an .eprj3 project before an AI Agent makes edits.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectDir: { type: 'string', description: 'Path to .eprj3 project directory' },
+        name: { type: 'string', description: 'Optional checkpoint name' },
+      },
+      required: ['projectDir'],
+    },
+  },
+  {
+    name: 'eda_semantic_diff',
+    description: 'Compute four-dimensional circuit semantic diff (components, nets, PCB, rules) between base and target snapshots (directories, checkpoint:<name>, or Git refs).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base: { type: 'string', description: 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD)' },
+        target: { type: 'string', description: 'Target directory or Git ref' },
+        projectDir: { type: 'string', description: 'Project root used when resolving Git refs or checkpoints' },
+      },
+      required: ['base', 'target'],
+    },
+  },
+  {
+    name: 'eda_guard_check',
+    description: 'Evaluate guardrail policy (locked modules, electrical integrity, rule downgrades, BOM hygiene) between base and target .eprj3 snapshots.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base: { type: 'string', description: 'Base directory, checkpoint:<name>, or Git ref' },
+        target: { type: 'string', description: 'Target directory' },
+        policyPath: { type: 'string', description: 'Path to eda-guard.yaml policy file' },
+        projectDir: { type: 'string', description: 'Project root for resolving refs/checkpoints' },
+      },
+      required: ['base', 'target', 'policyPath'],
+    },
+  },
+  {
+    name: 'eda_scoped_rollback',
+    description: 'Perform surgical scoped rollback on target .eprj3 directory (by module, components, nets, or rules) without reverting valid edits in other modules.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base: { type: 'string', description: 'Base directory, checkpoint:<name>, or Git ref to restore from' },
+        targetDir: { type: 'string', description: 'Target .eprj3 directory on disk to mutate' },
+        policyPath: { type: 'string', description: 'Optional path to eda-guard.yaml (required when rolling back by module)' },
+        module: { type: 'string', description: 'Module name to rollback (e.g. mcu)' },
+        components: { type: 'array', items: { type: 'string' }, description: 'Designators to rollback' },
+        nets: { type: 'array', items: { type: 'string' }, description: 'Net names to rollback' },
+        rules: { type: 'boolean', description: 'Whether to rollback .ecfg design rules' },
+        dryRun: { type: 'boolean', description: 'Preview rollback without writing files' },
+      },
+      required: ['base', 'targetDir'],
+    },
+  },
+];
+
+function handleToolCall(name: string, args: Record<string, unknown>): unknown {
+  if (name === 'eda_project_summary') {
+    const projectDir = String(args.projectDir ?? '.');
+    const ir = parseEprj3Directory(projectDir);
+    const cli = detectEasyEdaCli();
+    return {
+      projectName: ir.projectName,
+      componentCount: ir.components.size,
+      netCount: ir.nets.size,
+      ruleCount: ir.rules.size,
+      components: [...ir.components.values()],
+      nets: [...ir.nets.values()],
+      rules: [...ir.rules.values()],
+      diagnostics: ir.diagnostics,
+      easyedaCli: cli,
+    };
+  }
+
+  if (name === 'eda_checkpoint') {
+    const projectDir = String(args.projectDir ?? '.');
+    const cpName = typeof args.name === 'string' ? args.name : undefined;
+    return createCheckpoint(projectDir, cpName);
+  }
+
+  if (name === 'eda_semantic_diff') {
+    const projectDir = typeof args.projectDir === 'string' ? args.projectDir : '.';
+    const baseSnap = resolveSnapshot(String(args.base), projectDir);
+    const targetSnap = resolveSnapshot(String(args.target), projectDir);
+    try {
+      const baseIR = parseEprj3Directory(baseSnap.dir);
+      const targetIR = parseEprj3Directory(targetSnap.dir);
+      return diffCircuits(baseIR, targetIR, {
+        baseLabel: baseSnap.label,
+        targetLabel: targetSnap.label,
+      });
+    } finally {
+      baseSnap.cleanup();
+      targetSnap.cleanup();
+    }
+  }
+
+  if (name === 'eda_guard_check') {
+    const projectDir = typeof args.projectDir === 'string' ? args.projectDir : String(args.target ?? '.');
+    const loaded = loadGuardPolicy(String(args.policyPath));
+    if (!loaded.policy) {
+      return { passed: false, error: loaded.error };
+    }
+    const baseSnap = resolveSnapshot(String(args.base), projectDir);
+    const targetSnap = resolveSnapshot(String(args.target), projectDir);
+    try {
+      const baseIR = parseEprj3Directory(baseSnap.dir);
+      const targetIR = parseEprj3Directory(targetSnap.dir);
+      return evaluateGuard(baseIR, targetIR, loaded.policy, {
+        baseRefLabel: baseSnap.label,
+        targetRefLabel: targetSnap.label,
+      });
+    } finally {
+      baseSnap.cleanup();
+      targetSnap.cleanup();
+    }
+  }
+
+  if (name === 'eda_scoped_rollback') {
+    const targetDir = String(args.targetDir);
+    let policy: GuardPolicy | undefined;
+    if (typeof args.policyPath === 'string') {
+      const loaded = loadGuardPolicy(args.policyPath);
+      if (!loaded.policy) {
+        throw new Error(loaded.error);
+      }
+      policy = loaded.policy;
+    }
+    const baseSnap = resolveSnapshot(String(args.base), targetDir);
+    try {
+      const baseIR = parseEprj3Directory(baseSnap.dir);
+      const targetIR = parseEprj3Directory(targetDir);
+      const scope: RollbackScope = {
+        module: typeof args.module === 'string' ? args.module : undefined,
+        components: Array.isArray(args.components) ? args.components.map(String) : undefined,
+        nets: Array.isArray(args.nets) ? args.nets.map(String) : undefined,
+        rules: Boolean(args.rules),
+      };
+      return performScopedRollback(baseIR, targetIR, scope, {
+        policy,
+        dryRun: Boolean(args.dryRun),
+      });
+    } finally {
+      baseSnap.cleanup();
+    }
+  }
+
+  throw new Error(`Unknown MCP tool: ${name}`);
+}
+
+/**
+ * Start a standard JSON-RPC 2.0 MCP Server over stdio (newline-delimited JSON).
+ */
+export function startMcpStdioServer(): void {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  });
+
+  const send = (msg: Record<string, unknown>) => {
+    process.stdout.write(`${JSON.stringify(msg)}\n`);
+  };
+
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let req: JsonRpcRequest;
+    try {
+      req = JSON.parse(trimmed) as JsonRpcRequest;
+    } catch {
+      return;
+    }
+
+    if (req.method === 'notifications/initialized') {
+      return;
+    }
+
+    try {
+      if (req.method === 'initialize') {
+        send({
+          jsonrpc: '2.0',
+          id: req.id ?? null,
+          result: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'edagit-mcp', version: '0.2.0' },
+          },
+        });
+      } else if (req.method === 'tools/list') {
+        send({
+          jsonrpc: '2.0',
+          id: req.id ?? null,
+          result: { tools: TOOLS },
+        });
+      } else if (req.method === 'tools/call') {
+        const params = req.params ?? {};
+        const toolName = String(params.name ?? '');
+        const toolArgs = (params.arguments as Record<string, unknown>) ?? {};
+        const output = handleToolCall(toolName, toolArgs);
+        send({
+          jsonrpc: '2.0',
+          id: req.id ?? null,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
+          },
+        });
+      } else if (req.id !== undefined) {
+        send({
+          jsonrpc: '2.0',
+          id: req.id,
+          error: { code: -32601, message: `Method not found: ${req.method}` },
+        });
+      }
+    } catch (err) {
+      if (req.id !== undefined) {
+        send({
+          jsonrpc: '2.0',
+          id: req.id,
+          error: {
+            code: -32000,
+            message: err instanceof Error ? err.message : String(err),
+          },
+        });
+      }
+    }
+  });
+}

@@ -1,6 +1,6 @@
 export interface V3LogMeta {
   type: string;
-  id: string;
+  id?: string;
   ticket: number;
   action?: 'upsert' | 'delete';
   deleted?: boolean;
@@ -13,6 +13,18 @@ export interface V3LogRecord {
   payload: Record<string, unknown>;
   filePath: string;
   lineNumber: number;
+  sectionIndex: number;
+  docType: string;
+}
+
+export interface DocumentSection {
+  sectionIndex: number;
+  docType: string;
+  docUuid?: string;
+  headLine?: string;
+  maxTicket: number;
+  rawLines: string[];
+  activeRecords: Map<string, V3LogRecord>;
 }
 
 export interface ParseDiagnostic {
@@ -25,6 +37,8 @@ export interface ParseDiagnostic {
 
 export interface ComponentEntity {
   recordId: string;
+  attrRecordIds: string[];
+  sectionIndex: number;
   designator: string;
   value: string;
   footprint?: string;
@@ -40,6 +54,7 @@ export interface ComponentEntity {
 
 export interface NetEntity {
   recordId: string;
+  sectionIndex: number;
   name: string;
   pins: string[];
   module?: string;
@@ -58,6 +73,7 @@ export interface DesignRuleEntity {
 export interface FileLogState {
   filePath: string;
   maxTicket: number;
+  sections: DocumentSection[];
   activeRecords: Map<string, V3LogRecord>;
 }
 

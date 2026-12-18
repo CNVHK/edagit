@@ -6,3 +6,7 @@ export { loadGuardPolicy, matchPattern, resolveComponentModule, resolveNetModule
 export { evaluateGuard } from './guard/engine.js';
 export { performScopedRollback } from './rollback/engine.js';
 export { formatDiffTerminal, formatDiffMarkdown, formatGuardTerminal } from './report/formatter.js';
+export { renderHtmlDiffReport } from './report/html.js';
+export { createCheckpoint, listCheckpoints, resolveSnapshot } from './vcs/git.js';
+export { detectEasyEdaCli, runEasyEdaCli } from './bridge/easyeda-cli.js';
+export { startMcpStdioServer } from './mcp/server.js';
