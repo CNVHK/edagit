@@ -11,6 +11,7 @@ import type {
   PcbFootprintDef,
   PcbGeometry,
   PcbOutlineEntity,
+  PcbPolygonRegionEntity,
   V3LogRecord,
 } from '../types.js';
 import { parseV3Log } from './v3log.js';
@@ -242,6 +243,58 @@ function parseBoardOutline(
   };
 }
 
+function parsePolygonRegion(
+  recordId: string,
+  category: PcbPolygonRegionEntity['category'],
+  payload: Record<string, unknown>,
+  filePath: string,
+  subType?: string,
+): PcbPolygonRegionEntity | undefined {
+  // Some EasyEDA Pro fills/pours nest path as [[...]] (complex polygon)
+  const rawPath = payload.path ?? payload.outline ?? payload.border;
+  let points: Array<{ x: number; y: number }> = [];
+  if (Array.isArray(rawPath) && Array.isArray(rawPath[0])) {
+    points = parseEasyEdaPathToPoints(rawPath[0]).points;
+  } else {
+    points = parseEasyEdaPathToPoints(rawPath).points;
+  }
+
+  if (points.length < 2) {
+    // Fallback for bounding-box or center/width/height objects
+    const x = asNumber(payload.x) ?? asNumber(payload.startX);
+    const y = asNumber(payload.y) ?? asNumber(payload.startY);
+    const w = asNumber(payload.width);
+    const h = asNumber(payload.height);
+    if (x !== undefined && y !== undefined && w !== undefined && h !== undefined) {
+      points = [
+        { x, y },
+        { x: x + w, y },
+        { x: x + w, y: y + h },
+        { x, y: y + h },
+      ];
+    }
+  }
+  if (points.length < 2) return undefined;
+
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  return {
+    recordId,
+    category,
+    subType,
+    layerId: asNumber(payload.layerId) ?? 1,
+    netName: asString(payload.netName) ?? asString(payload.net),
+    points,
+    bbox: {
+      minX: Math.min(...xs),
+      minY: Math.min(...ys),
+      maxX: Math.max(...xs),
+      maxY: Math.max(...ys),
+    },
+    filePath,
+  };
+}
+
 export function parseEprj3Directory(rootDir: string): CircuitIR {
   const absRoot = path.resolve(rootDir);
   const diagnostics: ParseDiagnostic[] = [];
@@ -252,6 +305,12 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     outlines: new Map(),
     tracks: new Map(),
     vias: new Map(),
+    pads: new Map(),
+    pours: new Map(),
+    keepouts: new Map(),
+    cutouts: new Map(),
+    silks: new Map(),
+    teardrops: new Map(),
     footprints: new Map(),
   };
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
@@ -574,12 +633,32 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             filePath: relPath,
             ticket: record.meta.ticket,
           });
-        } else if (sec.docType === 'PCB' && recordType === 'POLY' && p.polyType === 'BOARD_OUTLINE') {
-          const outline = parseBoardOutline(recordId, p, relPath);
-          if (outline) {
-            pcb.outlines.set(recordId, outline);
+        } else if (sec.docType === 'PCB' && recordType === 'POLY') {
+          const polyType = (asString(p.polyType) ?? '').toUpperCase();
+          const layerId = asNumber(p.layerId) ?? 1;
+          if (polyType === 'BOARD_OUTLINE' || layerId === 11) {
+            const outline = parseBoardOutline(recordId, p, relPath);
+            if (outline) pcb.outlines.set(recordId, outline);
+          } else if (polyType.includes('SLOT') || polyType.includes('CUTOUT') || layerId === 13) {
+            const cut = parsePolygonRegion(recordId, 'cutout', p, relPath, polyType || 'POLY_CUTOUT');
+            if (cut) pcb.cutouts.set(recordId, cut);
+          } else if (polyType.includes('PROHIBIT') || polyType.includes('KEEPOUT')) {
+            const ko = parsePolygonRegion(recordId, 'keepout', p, relPath, polyType);
+            if (ko) pcb.keepouts.set(recordId, ko);
+          } else if (layerId === 3 || layerId === 4 || layerId === 48 || layerId === 49) {
+            const { points } = parseEasyEdaPathToPoints(p.path);
+            if (points.length >= 2) {
+              pcb.silks.set(recordId, {
+                recordId,
+                kind: 'poly',
+                layerId,
+                width: asNumber(p.width) ?? 6,
+                points,
+                filePath: relPath,
+              });
+            }
           }
-        } else if (sec.docType === 'PCB' && (recordType === 'LINE' || recordType === 'TRACK')) {
+        } else if (sec.docType === 'PCB' && (recordType === 'LINE' || recordType === 'TRACK' || recordType === 'ARC')) {
           const x1 = asNumber(p.startX) ?? asNumber(p.x1);
           const y1 = asNumber(p.startY) ?? asNumber(p.y1);
           const x2 = asNumber(p.endX) ?? asNumber(p.x2);
@@ -587,6 +666,8 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
             pcb.tracks.set(recordId, {
               recordId,
+              isArc: recordType === 'ARC',
+              arcAngle: asNumber(p.arcAngle) ?? asNumber(p.angle),
               x1,
               y1,
               x2,
@@ -605,12 +686,90 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
               recordId,
               x: vx,
               y: vy,
-              diameter: asNumber(p.diameter) ?? asNumber(p.outerDiameter) ?? 24,
-              holeDiameter: asNumber(p.holeDiameter) ?? asNumber(p.innerDiameter),
+              diameter: asNumber(p.diameter) ?? asNumber(p.outerDiameter) ?? asNumber(p.size) ?? 24,
+              holeDiameter: asNumber(p.holeDiameter) ?? asNumber(p.innerDiameter) ?? asNumber(p.holeSize),
+              viaType: asString(p.viaType),
               netName: asString(p.netName) ?? asString(p.net),
               filePath: relPath,
             });
           }
+        } else if (sec.docType === 'PCB' && recordType === 'PAD') {
+          const cx = asNumber(p.centerX) ?? asNumber(p.x);
+          const cy = asNumber(p.centerY) ?? asNumber(p.y);
+          if (cx !== undefined && cy !== undefined) {
+            const defPad =
+              typeof p.defaultPad === 'object' && p.defaultPad !== null
+                ? (p.defaultPad as Record<string, unknown>)
+                : {};
+            const hole =
+              typeof p.hole === 'object' && p.hole !== null
+                ? (p.hole as Record<string, unknown>)
+                : undefined;
+            const rawShape = (asString(defPad.padType) ?? asString(p.shape) ?? 'ELLIPSE').toUpperCase();
+            pcb.pads.set(recordId, {
+              recordId,
+              num: asString(p.num) ?? '',
+              x: cx,
+              y: cy,
+              angle: asNumber(p.padAngle) ?? asNumber(p.angle) ?? 0,
+              layerId: asNumber(p.layerId) ?? 12,
+              shape:
+                rawShape === 'RECT'
+                  ? 'RECT'
+                  : rawShape === 'OVAL'
+                    ? 'OVAL'
+                    : rawShape === 'POLYGON'
+                      ? 'POLYGON'
+                      : 'ELLIPSE',
+              width: asNumber(defPad.width) ?? asNumber(p.width) ?? 40,
+              height: asNumber(defPad.height) ?? asNumber(p.height) ?? 40,
+              holeWidth: hole ? asNumber(hole.width) : asNumber(p.holeWidth),
+              holeHeight: hole ? asNumber(hole.height) : asNumber(p.holeHeight),
+              holeType: hole ? asString(hole.holeType) : asString(p.holeType),
+              netName: asString(p.netName) ?? asString(p.net),
+              filePath: relPath,
+            });
+          }
+        } else if (sec.docType === 'PCB' && (recordType === 'POUR' || recordType === 'FILL')) {
+          const pour = parsePolygonRegion(
+            recordId,
+            'pour',
+            p,
+            relPath,
+            asString(p.pourType) ?? asString(p.fillStyle) ?? recordType,
+          );
+          if (pour) pcb.pours.set(recordId, pour);
+        } else if (sec.docType === 'PCB' && (recordType === 'REGION' || recordType === 'PROHIBIT' || recordType === 'KEEPOUT')) {
+          const regType = (asString(p.regionType) ?? asString(p.prohibitType) ?? recordType).toUpperCase();
+          if (regType.includes('SLOT') || regType.includes('CUTOUT')) {
+            const cut = parsePolygonRegion(recordId, 'cutout', p, relPath, regType);
+            if (cut) pcb.cutouts.set(recordId, cut);
+          } else {
+            const ko = parsePolygonRegion(recordId, 'keepout', p, relPath, regType);
+            if (ko) pcb.keepouts.set(recordId, ko);
+          }
+        } else if (sec.docType === 'PCB' && (recordType === 'STRING' || recordType === 'TEXT')) {
+          const text = asString(p.text) ?? asString(p.value) ?? asString(p.content);
+          if (text) {
+            pcb.silks.set(recordId, {
+              recordId,
+              kind: 'text',
+              layerId: asNumber(p.layerId) ?? 3,
+              text,
+              x: asNumber(p.x) ?? asNumber(p.startX),
+              y: asNumber(p.y) ?? asNumber(p.startY),
+              fontSize: asNumber(p.fontSize) ?? 45,
+              angle: asNumber(p.angle) ?? asNumber(p.rotation) ?? 0,
+              filePath: relPath,
+            });
+          }
+        } else if (sec.docType === 'PCB' && recordType === 'TEARDROP') {
+          pcb.teardrops.set(recordId, {
+            recordId,
+            layerId: asNumber(p.layerId) ?? 1,
+            netName: asString(p.netName) ?? asString(p.net),
+            filePath: relPath,
+          });
         } else if (recordType === 'RULE') {
           const idParts = parseJsonArrayId(record.meta.id);
           if (idParts && idParts[0] === 'RULE' && idParts.length >= 3) {

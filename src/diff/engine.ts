@@ -3,6 +3,7 @@ import type {
   ComponentChange,
   FieldChange,
   NetChange,
+  PcbGenericChange,
   PcbOutlineChange,
   PcbTrackChange,
   PcbTrackEntity,
@@ -10,6 +11,23 @@ import type {
   RuleChange,
   SemanticDiff,
 } from '../types.js';
+
+function diffMapByJson<T>(
+  baseMap: Map<string, T>,
+  targetMap: Map<string, T>,
+): PcbGenericChange<T>[] {
+  const out: PcbGenericChange<T>[] = [];
+  for (const id of [...new Set([...baseMap.keys(), ...targetMap.keys()])].sort()) {
+    const b = baseMap.get(id);
+    const t = targetMap.get(id);
+    if (!b && t) out.push({ recordId: id, kind: 'added', after: t });
+    else if (b && !t) out.push({ recordId: id, kind: 'removed', before: b });
+    else if (b && t && JSON.stringify(b) !== JSON.stringify(t)) {
+      out.push({ recordId: id, kind: 'modified', before: b, after: t });
+    }
+  }
+  return out;
+}
 
 /**
  * Group connected PCB LINE segments sharing the same layer + net + endpoint
@@ -215,6 +233,13 @@ export function diffCircuits(
     }
   }
 
+  const padChanges = diffMapByJson(base.pcb.pads, target.pcb.pads);
+  const pourChanges = diffMapByJson(base.pcb.pours, target.pcb.pours);
+  const keepoutChanges = diffMapByJson(base.pcb.keepouts, target.pcb.keepouts);
+  const cutoutChanges = diffMapByJson(base.pcb.cutouts, target.pcb.cutouts);
+  const silkChanges = diffMapByJson(base.pcb.silks, target.pcb.silks);
+  const teardropChanges = diffMapByJson(base.pcb.teardrops, target.pcb.teardrops);
+
   return {
     baseLabel: labels?.baseLabel ?? base.rootDir,
     targetLabel: labels?.targetLabel ?? target.rootDir,
@@ -225,6 +250,12 @@ export function diffCircuits(
       outlines: outlineChanges,
       tracks: trackChanges,
       vias: viaChanges,
+      pads: padChanges,
+      pours: pourChanges,
+      keepouts: keepoutChanges,
+      cutouts: cutoutChanges,
+      silks: silkChanges,
+      teardrops: teardropChanges,
     },
     summary: {
       componentsAdded: componentChanges.filter((c) => c.kind === 'added').length,
@@ -246,6 +277,12 @@ export function diffCircuits(
       pcbTracksRemoved: trackChanges.filter((t) => t.kind === 'removed').length,
       pcbViasAdded: viaChanges.filter((v) => v.kind === 'added').length,
       pcbViasRemoved: viaChanges.filter((v) => v.kind === 'removed').length,
+      pcbPadsChanged: padChanges.length,
+      pcbPoursChanged: pourChanges.length,
+      pcbKeepoutsChanged: keepoutChanges.length,
+      pcbCutoutsChanged: cutoutChanges.length,
+      pcbSilksChanged: silkChanges.length,
+      pcbTeardropsChanged: teardropChanges.length,
     },
   };
 }

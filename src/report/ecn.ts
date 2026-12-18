@@ -58,6 +58,9 @@ export function formatEcnMarkdown(
     `| **Electrical Nets** | +${diff.summary.netsAdded} | -${diff.summary.netsRemoved} | ~${diff.summary.netsModified} | — |`,
   );
   lines.push(
+    `| **PCB Geometry** | Routes +${diff.summary.pcbRoutesAdded}, Vias +${diff.summary.pcbViasAdded} | Routes -${diff.summary.pcbRoutesRemoved}, Vias -${diff.summary.pcbViasRemoved} | Outlines ${diff.summary.pcbOutlinesChanged}, Pours ${diff.summary.pcbPoursChanged}, Keepouts ${diff.summary.pcbKeepoutsChanged}, Cutouts ${diff.summary.pcbCutoutsChanged}, Silk ${diff.summary.pcbSilksChanged}, Pads ${diff.summary.pcbPadsChanged} | — |`,
+  );
+  lines.push(
     `| **Design Rules** | — | — | ${diff.summary.rulesChanged} | ${
       diff.summary.rulesDowngraded > 0 ? `⚠️ ${diff.summary.rulesDowngraded} downgraded` : '✅ No downgrade'
     } |`,

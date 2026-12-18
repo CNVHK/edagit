@@ -58,11 +58,18 @@ export function formatDiffTerminal(diff: SemanticDiff): string {
     }
   }
 
-  if (
+  const hasPcbDelta =
     diff.pcb.outlines.length > 0 ||
     diff.pcb.tracks.length > 0 ||
-    diff.pcb.vias.length > 0
-  ) {
+    diff.pcb.vias.length > 0 ||
+    diff.pcb.pads.length > 0 ||
+    diff.pcb.pours.length > 0 ||
+    diff.pcb.keepouts.length > 0 ||
+    diff.pcb.cutouts.length > 0 ||
+    diff.pcb.silks.length > 0 ||
+    diff.pcb.teardrops.length > 0;
+
+  if (hasPcbDelta) {
     lines.push(chalk.cyan('\n[PCB Physical Geometry]'));
     for (const o of diff.pcb.outlines) {
       const ent = o.after ?? o.before;
@@ -79,9 +86,42 @@ export function formatDiffTerminal(diff: SemanticDiff): string {
       );
     }
     if (diff.pcb.vias.length > 0) {
-      lines.push(
-        `  Vias: +${diff.summary.pcbViasAdded} / -${diff.summary.pcbViasRemoved} (${diff.pcb.vias.length} total delta)`,
-      );
+      lines.push(`  Vias: +${diff.summary.pcbViasAdded} / -${diff.summary.pcbViasRemoved}`);
+    }
+    if (diff.pcb.pads.length > 0) {
+      const a = diff.pcb.pads.filter((x) => x.kind === 'added').length;
+      const r = diff.pcb.pads.filter((x) => x.kind === 'removed').length;
+      const m = diff.pcb.pads.filter((x) => x.kind === 'modified').length;
+      lines.push(`  Standalone Pads/Holes: +${a} / -${r} / ~${m}`);
+    }
+    if (diff.pcb.pours.length > 0) {
+      const a = diff.pcb.pours.filter((x) => x.kind === 'added').length;
+      const r = diff.pcb.pours.filter((x) => x.kind === 'removed').length;
+      const m = diff.pcb.pours.filter((x) => x.kind === 'modified').length;
+      lines.push(`  Copper Pours/Fills: +${a} / -${r} / ~${m}`);
+    }
+    if (diff.pcb.keepouts.length > 0) {
+      const a = diff.pcb.keepouts.filter((x) => x.kind === 'added').length;
+      const r = diff.pcb.keepouts.filter((x) => x.kind === 'removed').length;
+      const m = diff.pcb.keepouts.filter((x) => x.kind === 'modified').length;
+      lines.push(`  Keepout/Prohibit Regions: +${a} / -${r} / ~${m}`);
+    }
+    if (diff.pcb.cutouts.length > 0) {
+      const a = diff.pcb.cutouts.filter((x) => x.kind === 'added').length;
+      const r = diff.pcb.cutouts.filter((x) => x.kind === 'removed').length;
+      const m = diff.pcb.cutouts.filter((x) => x.kind === 'modified').length;
+      lines.push(`  Board Cutouts/Slots: +${a} / -${r} / ~${m}`);
+    }
+    if (diff.pcb.silks.length > 0) {
+      const a = diff.pcb.silks.filter((x) => x.kind === 'added').length;
+      const r = diff.pcb.silks.filter((x) => x.kind === 'removed').length;
+      const m = diff.pcb.silks.filter((x) => x.kind === 'modified').length;
+      lines.push(`  Silkscreen/Text: +${a} / -${r} / ~${m}`);
+    }
+    if (diff.pcb.teardrops.length > 0) {
+      const a = diff.pcb.teardrops.filter((x) => x.kind === 'added').length;
+      const r = diff.pcb.teardrops.filter((x) => x.kind === 'removed').length;
+      lines.push(`  Teardrops: +${a} / -${r}`);
     }
   }
 
@@ -104,10 +144,16 @@ export function formatDiffMarkdown(diff: SemanticDiff): string {
   if (
     diff.pcb.outlines.length > 0 ||
     diff.pcb.tracks.length > 0 ||
-    diff.pcb.vias.length > 0
+    diff.pcb.vias.length > 0 ||
+    diff.pcb.pads.length > 0 ||
+    diff.pcb.pours.length > 0 ||
+    diff.pcb.keepouts.length > 0 ||
+    diff.pcb.cutouts.length > 0 ||
+    diff.pcb.silks.length > 0 ||
+    diff.pcb.teardrops.length > 0
   ) {
     lines.push(
-      `- **PCB Geometry**: Outlines changed: ${diff.summary.pcbOutlinesChanged}, Routes: +${diff.summary.pcbRoutesAdded}/-${diff.summary.pcbRoutesRemoved} (${diff.summary.pcbTracksAdded}/-${diff.summary.pcbTracksRemoved} segments), Vias: +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved}`,
+      `- **PCB Geometry**: Outlines ${diff.summary.pcbOutlinesChanged} | Routes +${diff.summary.pcbRoutesAdded}/-${diff.summary.pcbRoutesRemoved} | Vias +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved} | Pads ${diff.summary.pcbPadsChanged} | Pours ${diff.summary.pcbPoursChanged} | Keepouts ${diff.summary.pcbKeepoutsChanged} | Cutouts ${diff.summary.pcbCutoutsChanged} | Silk ${diff.summary.pcbSilksChanged} | Teardrops ${diff.summary.pcbTeardropsChanged}`,
     );
   }
 

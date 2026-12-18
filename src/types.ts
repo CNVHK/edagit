@@ -105,6 +105,8 @@ export interface PcbOutlineEntity {
 
 export interface PcbTrackEntity {
   recordId: string;
+  isArc?: boolean;
+  arcAngle?: number;
   x1: number;
   y1: number;
   x2: number;
@@ -121,6 +123,56 @@ export interface PcbViaEntity {
   y: number;
   diameter: number;
   holeDiameter?: number;
+  viaType?: string;
+  netName?: string;
+  filePath: string;
+}
+
+export interface PcbStandalonePadEntity {
+  recordId: string;
+  num: string;
+  x: number;
+  y: number;
+  angle: number;
+  layerId: number;
+  shape: 'RECT' | 'ELLIPSE' | 'OVAL' | 'POLYGON';
+  width: number;
+  height: number;
+  holeWidth?: number;
+  holeHeight?: number;
+  holeType?: string;
+  netName?: string;
+  filePath: string;
+}
+
+export interface PcbPolygonRegionEntity {
+  recordId: string;
+  category: 'pour' | 'keepout' | 'cutout';
+  subType?: string;
+  layerId: number;
+  netName?: string;
+  points: Array<{ x: number; y: number }>;
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  filePath: string;
+}
+
+export interface PcbSilkEntity {
+  recordId: string;
+  kind: 'poly' | 'text';
+  layerId: number;
+  text?: string;
+  x?: number;
+  y?: number;
+  fontSize?: number;
+  angle?: number;
+  width?: number;
+  points?: Array<{ x: number; y: number }>;
+  filePath: string;
+}
+
+export interface PcbTeardropEntity {
+  recordId: string;
+  layerId: number;
   netName?: string;
   filePath: string;
 }
@@ -129,6 +181,12 @@ export interface PcbGeometry {
   outlines: Map<string, PcbOutlineEntity>;
   tracks: Map<string, PcbTrackEntity>;
   vias: Map<string, PcbViaEntity>;
+  pads: Map<string, PcbStandalonePadEntity>;
+  pours: Map<string, PcbPolygonRegionEntity>;
+  keepouts: Map<string, PcbPolygonRegionEntity>;
+  cutouts: Map<string, PcbPolygonRegionEntity>;
+  silks: Map<string, PcbSilkEntity>;
+  teardrops: Map<string, PcbTeardropEntity>;
   footprints: Map<string, PcbFootprintDef>;
 }
 
@@ -220,10 +278,23 @@ export interface PcbViaChange {
   after?: PcbViaEntity;
 }
 
+export interface PcbGenericChange<T> {
+  recordId: string;
+  kind: 'added' | 'removed' | 'modified';
+  before?: T;
+  after?: T;
+}
+
 export interface PcbPhysicalDiff {
   outlines: PcbOutlineChange[];
   tracks: PcbTrackChange[];
   vias: PcbViaChange[];
+  pads: PcbGenericChange<PcbStandalonePadEntity>[];
+  pours: PcbGenericChange<PcbPolygonRegionEntity>[];
+  keepouts: PcbGenericChange<PcbPolygonRegionEntity>[];
+  cutouts: PcbGenericChange<PcbPolygonRegionEntity>[];
+  silks: PcbGenericChange<PcbSilkEntity>[];
+  teardrops: PcbGenericChange<PcbTeardropEntity>[];
 }
 
 export interface SemanticDiff {
@@ -249,6 +320,12 @@ export interface SemanticDiff {
     pcbTracksRemoved: number;
     pcbViasAdded: number;
     pcbViasRemoved: number;
+    pcbPadsChanged: number;
+    pcbPoursChanged: number;
+    pcbKeepoutsChanged: number;
+    pcbCutoutsChanged: number;
+    pcbSilksChanged: number;
+    pcbTeardropsChanged: number;
   };
 }
 

@@ -218,4 +218,43 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     expect(restoredIR.components.get('U1')?.pcb?.y).toBe(u1Pcb.y);
     expect(evaluateGuard(baseIR, restoredIR, policy).violations.some((v) => v.ruleId === 'out-of-board')).toBe(false);
   });
+
+  it('parses and diffs full PCB geometry: vias, standalone pads, pours, keepouts, cutouts, silkscreen text, and teardrops', () => {
+    const workDir = cloneRealSample('edagit-full-pcb-');
+    const baseIR = parseEprj3Directory(workDir);
+    const pcbPath = path.join(workDir, 'pcb/PCB1.epcb2');
+    const maxT = baseIR.files.get('pcb/PCB1.epcb2')!.sections.at(-1)!.maxTicket;
+    const orig = fs.readFileSync(pcbPath, 'utf8').trimEnd();
+    const sep = orig.endsWith('|') ? '\n' : '|\n';
+
+    const extraPcbPrimitives = [
+      `{"type":"VIA","ticket":${maxT + 1},"id":"v_test1"}||{"x":500,"y":600,"diameter":24,"holeDiameter":12,"netName":"GND"}|`,
+      `{"type":"PAD","ticket":${maxT + 2},"id":"pad_mh1"}||{"num":"MH1","centerX":100,"centerY":100,"layerId":12,"defaultPad":{"padType":"ELLIPSE","width":120,"height":120},"hole":{"holeType":"ROUND","width":80,"height":80}}|`,
+      `{"type":"POUR","ticket":${maxT + 3},"id":"pour_gnd"}||{"layerId":2,"netName":"GND","pourType":"SOLID","path":["R",50,1100,2200,1000,0,0]}|`,
+      `{"type":"REGION","ticket":${maxT + 4},"id":"ko_ant"}||{"layerId":1,"regionType":"PROHIBIT","path":["R",1800,1000,400,400,0,0]}|`,
+      `{"type":"POLY","ticket":${maxT + 5},"id":"slot_1"}||{"layerId":13,"polyType":"SLOT","path":["R",1000,400,200,80,0,0]}|`,
+      `{"type":"STRING","ticket":${maxT + 6},"id":"silk_ver"}||{"layerId":3,"text":"EDAGIT_REV1.0","x":1200,"y":200,"fontSize":50}|`,
+      `{"type":"TEARDROP","ticket":${maxT + 7},"id":"td_1"}||{"layerId":1,"netName":"GND"}|`,
+    ].join('\n');
+
+    fs.writeFileSync(pcbPath, `${orig}${sep}${extraPcbPrimitives}\n`, 'utf8');
+
+    const targetIR = parseEprj3Directory(workDir);
+    expect(targetIR.diagnostics).toHaveLength(0);
+    const diff = diffCircuits(baseIR, targetIR);
+
+    expect(diff.summary.pcbViasAdded).toBe(1);
+    expect(diff.summary.pcbPadsChanged).toBe(1);
+    expect(diff.summary.pcbPoursChanged).toBe(1);
+    expect(diff.summary.pcbKeepoutsChanged).toBe(1);
+    expect(diff.summary.pcbCutoutsChanged).toBe(1);
+    expect(diff.summary.pcbSilksChanged).toBe(1);
+    expect(diff.summary.pcbTeardropsChanged).toBe(1);
+
+    const html = renderHtmlDiffReport(baseIR, targetIR, diff);
+    expect(html).toContain('EDAGIT_REV1.0');
+    expect(html).toContain('pour-bot');
+    expect(html).toContain('keepout-poly');
+    expect(html).toContain('cutout-poly');
+  });
 });

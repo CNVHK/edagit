@@ -48,6 +48,21 @@ function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff
   const viaStatus = new Map<string, DiffStatus>();
   for (const v of diff.pcb.vias) viaStatus.set(v.recordId, v.kind);
 
+  const padStatus = new Map<string, DiffStatus>();
+  for (const p of diff.pcb.pads) padStatus.set(p.recordId, p.kind);
+
+  const pourStatus = new Map<string, DiffStatus>();
+  for (const p of diff.pcb.pours) pourStatus.set(p.recordId, p.kind);
+
+  const keepoutStatus = new Map<string, DiffStatus>();
+  for (const k of diff.pcb.keepouts) keepoutStatus.set(k.recordId, k.kind);
+
+  const cutoutStatus = new Map<string, DiffStatus>();
+  for (const c of diff.pcb.cutouts) cutoutStatus.set(c.recordId, c.kind);
+
+  const silkStatus = new Map<string, DiffStatus>();
+  for (const s of diff.pcb.silks) silkStatus.set(s.recordId, s.kind);
+
   // Merge footprint libraries from target and base
   const fpLib = new Map<string, PcbFootprintDef>([
     ...base.pcb.footprints.entries(),
@@ -72,6 +87,31 @@ function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff
     id,
     ent: target.pcb.vias.get(id) ?? base.pcb.vias.get(id)!,
     status: viaStatus.get(id) ?? 'unchanged',
+  }));
+  const allPads = [...new Set([...base.pcb.pads.keys(), ...target.pcb.pads.keys()])].map((id) => ({
+    id,
+    ent: target.pcb.pads.get(id) ?? base.pcb.pads.get(id)!,
+    status: padStatus.get(id) ?? 'unchanged',
+  }));
+  const allPours = [...new Set([...base.pcb.pours.keys(), ...target.pcb.pours.keys()])].map((id) => ({
+    id,
+    ent: target.pcb.pours.get(id) ?? base.pcb.pours.get(id)!,
+    status: pourStatus.get(id) ?? 'unchanged',
+  }));
+  const allKeepouts = [...new Set([...base.pcb.keepouts.keys(), ...target.pcb.keepouts.keys()])].map((id) => ({
+    id,
+    ent: target.pcb.keepouts.get(id) ?? base.pcb.keepouts.get(id)!,
+    status: keepoutStatus.get(id) ?? 'unchanged',
+  }));
+  const allCutouts = [...new Set([...base.pcb.cutouts.keys(), ...target.pcb.cutouts.keys()])].map((id) => ({
+    id,
+    ent: target.pcb.cutouts.get(id) ?? base.pcb.cutouts.get(id)!,
+    status: cutoutStatus.get(id) ?? 'unchanged',
+  }));
+  const allSilks = [...new Set([...base.pcb.silks.keys(), ...target.pcb.silks.keys()])].map((id) => ({
+    id,
+    ent: target.pcb.silks.get(id) ?? base.pcb.silks.get(id)!,
+    status: silkStatus.get(id) ?? 'unchanged',
   }));
 
   const pcbComps: Array<{
@@ -110,6 +150,26 @@ function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff
   for (const v of allVias) {
     xs.push(v.ent.x);
     ys.push(v.ent.y);
+  }
+  for (const p of allPads) {
+    xs.push(p.ent.x - p.ent.width / 2, p.ent.x + p.ent.width / 2);
+    ys.push(p.ent.y - p.ent.height / 2, p.ent.y + p.ent.height / 2);
+  }
+  for (const reg of [...allPours, ...allKeepouts, ...allCutouts]) {
+    xs.push(reg.ent.bbox.minX, reg.ent.bbox.maxX);
+    ys.push(reg.ent.bbox.minY, reg.ent.bbox.maxY);
+  }
+  for (const s of allSilks) {
+    if (s.ent.x !== undefined && s.ent.y !== undefined) {
+      xs.push(s.ent.x);
+      ys.push(s.ent.y);
+    }
+    if (s.ent.points) {
+      for (const pt of s.ent.points) {
+        xs.push(pt.x);
+        ys.push(pt.y);
+      }
+    }
   }
   for (const c of pcbComps) {
     xs.push(c.pcb.x);
@@ -182,15 +242,80 @@ function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff
     })
     .join('\n');
 
-  // 3. Vias Layer
+  // 3. Vias & Standalone Pads/Holes Layer
   const viaSvg = allVias
     .map((v) => {
       const r = Math.max(10, v.ent.diameter / 2);
       const hr = Math.max(4, (v.ent.holeDiameter ?? v.ent.diameter * 0.5) / 2);
+      const ring =
+        v.status === 'added' ? '#16a34a' : v.status === 'removed' ? '#dc2626' : '#64748b';
       return `<g class="via-item">
-        <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${r.toFixed(2)}" fill="#64748b" />
+        <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${r.toFixed(2)}" fill="${ring}" />
         <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${hr.toFixed(2)}" class="drill-hole" />
       </g>`;
+    })
+    .join('\n');
+
+  const standalonePadSvg = allPads
+    .map((p) => {
+      const sx = p.ent.x.toFixed(2);
+      const sy = flipY(p.ent.y).toFixed(2);
+      const padClass =
+        p.status === 'added'
+          ? 'pad-diff-added'
+          : p.status === 'removed'
+            ? 'pad-diff-removed'
+            : p.ent.layerId === 12
+              ? 'pad-multi'
+              : p.ent.layerId === 2
+                ? 'pad-bot'
+                : 'pad-top';
+      const geom =
+        p.ent.shape === 'ELLIPSE'
+          ? `<ellipse cx="0" cy="0" rx="${(p.ent.width / 2).toFixed(2)}" ry="${(p.ent.height / 2).toFixed(2)}" class="${padClass}" />`
+          : `<rect x="${(-p.ent.width / 2).toFixed(2)}" y="${(-p.ent.height / 2).toFixed(2)}" width="${p.ent.width.toFixed(2)}" height="${p.ent.height.toFixed(2)}" rx="3" class="${padClass}" />`;
+      const hole =
+        p.ent.holeWidth && p.ent.holeWidth > 0
+          ? `<circle cx="0" cy="0" r="${(p.ent.holeWidth / 2).toFixed(2)}" class="drill-hole" />`
+          : '';
+      return `<g transform="translate(${sx},${sy}) rotate(${(-p.ent.angle).toFixed(1)})">${geom}${hole}</g>`;
+    })
+    .join('\n');
+
+  // 3b. Copper Pours, Keepout Regions, Board Cutouts/Slots, Standalone Silkscreen
+  const pourSvg = allPours
+    .map((p) => {
+      const pts = p.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
+      const cls = p.ent.layerId === 2 ? 'pour-bot' : 'pour-top';
+      return `<polygon points="${pts}" class="${cls}" />`;
+    })
+    .join('\n');
+
+  const keepoutSvg = allKeepouts
+    .map((k) => {
+      const pts = k.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
+      return `<polygon points="${pts}" class="keepout-poly" />`;
+    })
+    .join('\n');
+
+  const cutoutSvg = allCutouts
+    .map((c) => {
+      const pts = c.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
+      return `<polygon points="${pts}" class="cutout-poly" />`;
+    })
+    .join('\n');
+
+  const standaloneSilkSvg = allSilks
+    .map((s) => {
+      if (s.ent.kind === 'text' && s.ent.text && s.ent.x !== undefined && s.ent.y !== undefined) {
+        const cls = s.status === 'added' ? 'silk-text-added' : s.status === 'removed' ? 'silk-text-removed' : 'silk-text';
+        return `<text x="${s.ent.x.toFixed(1)}" y="${flipY(s.ent.y).toFixed(1)}" font-size="${(s.ent.fontSize ?? 45).toFixed(1)}" class="${cls}">${escapeHtml(s.ent.text)}</text>`;
+      }
+      if (s.ent.points && s.ent.points.length >= 2) {
+        const pts = s.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
+        return `<polyline points="${pts}" fill="none" class="fp-silk" stroke-width="${Math.max(4, s.ent.width ?? 6)}" />`;
+      }
+      return '';
     })
     .join('\n');
 
@@ -296,11 +421,19 @@ function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff
       <pattern id="cadGrid" width="100" height="100" patternUnits="userSpaceOnUse">
         <path d="M 100 0 L 0 0 0 100" fill="none" class="grid-line" stroke-width="1.5" />
       </pattern>
+      <pattern id="keepoutHatch" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="24" stroke="#dc2626" stroke-width="4" stroke-opacity="0.35" />
+      </pattern>
     </defs>
     <rect x="${(minX - width).toFixed(1)}" y="${(minY - height).toFixed(1)}" width="${(width * 3).toFixed(1)}" height="${(height * 3).toFixed(1)}" fill="url(#cadGrid)" />
     ${outlineSvg}
+    <g class="layer-pours">${pourSvg}</g>
+    <g class="layer-keepouts">${keepoutSvg}</g>
+    <g class="layer-cutouts">${cutoutSvg}</g>
     <g class="layer-tracks">${trackSvg}</g>
     <g class="layer-vias">${viaSvg}</g>
+    <g class="layer-pads">${standalonePadSvg}</g>
+    <g class="layer-silk">${standaloneSilkSvg}</g>
     ${compGroups}
   </svg>`;
 
@@ -446,6 +579,17 @@ export function renderHtmlDiffReport(
     .pad-top { fill: #dc2626; fill-opacity: 0.85; stroke: #991b1b; stroke-width: 1; }
     .pad-bot { fill: #1677ff; fill-opacity: 0.85; stroke: #1d4ed8; stroke-width: 1; }
     .pad-multi { fill: #64748b; stroke: #334155; stroke-width: 1.5; }
+    .pad-diff-added { fill: #16a34a; fill-opacity: 0.85; stroke: #15803d; stroke-width: 1.5; }
+    .pad-diff-removed { fill: #dc2626; fill-opacity: 0.55; stroke: #b91c1c; stroke-width: 1.5; stroke-dasharray: 4,2; }
+    .pour-top { fill: #dc2626; fill-opacity: 0.12; stroke: #dc2626; stroke-width: 3; stroke-opacity: 0.6; }
+    .pour-bot { fill: #1677ff; fill-opacity: 0.12; stroke: #1677ff; stroke-width: 3; stroke-opacity: 0.6; }
+    .keepout-poly { fill: url(#keepoutHatch); stroke: #dc2626; stroke-width: 4; stroke-dasharray: 10,6; }
+    .cutout-poly { fill: #ffffff; stroke: #854d0e; stroke-width: 5; }
+    .dark-pcb .cutout-poly { fill: #141923; stroke: #eab308; }
+    .silk-text { fill: #334155; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+    .dark-pcb .silk-text { fill: #f1f5f9; }
+    .silk-text-added { fill: #15803d; font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
+    .silk-text-removed { fill: #b91c1c; font-family: ui-monospace, Consolas, monospace; text-decoration: line-through; }
     .drill-hole { fill: #ffffff; stroke: #334155; stroke-width: 1; }
     .copper-top { stroke: #dc2626; opacity: 0.85; }
     .copper-bot { stroke: #1677ff; opacity: 0.85; }
@@ -476,6 +620,7 @@ export function renderHtmlDiffReport(
     .hide-silk .layer-silk { display: none; }
     .hide-pads .layer-pads { display: none; }
     .hide-tracks .layer-tracks, .hide-tracks .layer-vias { display: none; }
+    .hide-regions .layer-pours, .hide-regions .layer-keepouts, .hide-regions .layer-cutouts { display: none; }
     .hide-diff .layer-diff { display: none; }
 
     /* Right: Structured Review Sidebar */
@@ -533,6 +678,7 @@ export function renderHtmlDiffReport(
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-pads', !this.checked)" />焊盘</label>
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-silk', !this.checked)" />丝印</label>
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-tracks', !this.checked)" />走线/过孔</label>
+            <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-regions', !this.checked)" />铺铜/禁区/挖槽</label>
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-diff', !this.checked)" />Diff标注</label>
           </div>
         </div>
@@ -563,6 +709,38 @@ export function renderHtmlDiffReport(
                 ? '<div class="empty">无网络变更</div>'
                 : `<table><thead><tr><th>状态</th><th>网络名</th><th>引脚变化</th></tr></thead><tbody>${netRows}</tbody></table>`
             }
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hd"><span>PCB 物理属性变更 (Geometry)</span><span>${
+            diff.summary.pcbOutlinesChanged +
+            diff.summary.pcbRoutesAdded +
+            diff.summary.pcbRoutesRemoved +
+            diff.summary.pcbViasAdded +
+            diff.summary.pcbViasRemoved +
+            diff.summary.pcbPadsChanged +
+            diff.summary.pcbPoursChanged +
+            diff.summary.pcbKeepoutsChanged +
+            diff.summary.pcbCutoutsChanged +
+            diff.summary.pcbSilksChanged +
+            diff.summary.pcbTeardropsChanged
+          }</span></div>
+          <div class="panel-bd">
+            <table>
+              <thead><tr><th>类型</th><th>变更统计</th></tr></thead>
+              <tbody>
+                <tr><td>板框 (Outline)</td><td class="mono">${diff.summary.pcbOutlinesChanged}</td></tr>
+                <tr><td>走线 (Routes)</td><td class="mono">+${diff.summary.pcbRoutesAdded} / -${diff.summary.pcbRoutesRemoved} (${diff.summary.pcbTracksAdded} seg)</td></tr>
+                <tr><td>过孔 (Vias)</td><td class="mono">+${diff.summary.pcbViasAdded} / -${diff.summary.pcbViasRemoved}</td></tr>
+                <tr><td>独立焊盘/安装孔 (Pads)</td><td class="mono">${diff.summary.pcbPadsChanged}</td></tr>
+                <tr><td>铺铜/填充 (Pours/Fills)</td><td class="mono">${diff.summary.pcbPoursChanged}</td></tr>
+                <tr><td>禁止区 (Keepouts)</td><td class="mono">${diff.summary.pcbKeepoutsChanged}</td></tr>
+                <tr><td>挖槽/槽孔 (Cutouts)</td><td class="mono">${diff.summary.pcbCutoutsChanged}</td></tr>
+                <tr><td>独立丝印/文字 (Silk)</td><td class="mono">${diff.summary.pcbSilksChanged}</td></tr>
+                <tr><td>泪滴 (Teardrops)</td><td class="mono">${diff.summary.pcbTeardropsChanged}</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
