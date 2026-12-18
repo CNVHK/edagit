@@ -149,3 +149,46 @@ export function resolveSnapshot(specifier: string, projectDir = '.'): ResolvedSn
     },
   };
 }
+
+export function getGitVersionTree(projectDir = '.', limit = 20): {
+  inGitRepo: boolean;
+  graphLines: string[];
+  checkpoints: string[];
+} {
+  const absProject = path.resolve(projectDir);
+  const checkpoints = listCheckpoints(absProject);
+  if (!isGitRepo(absProject)) {
+    return { inGitRepo: false, graphLines: [], checkpoints };
+  }
+
+  const gitRoot = getGitRoot(absProject);
+  const relProject = path.relative(gitRoot, absProject).replace(/\\/g, '/');
+  const args = [
+    'log',
+    '--graph',
+    '--decorate',
+    '--date=short',
+    '--pretty=format:%h %ad %d %s',
+    '--all',
+    '-n',
+    String(limit),
+  ];
+  if (relProject) {
+    args.push('--', relProject);
+  }
+
+  try {
+    const out = execFileSync('git', args, {
+      cwd: gitRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trimEnd();
+    return {
+      inGitRepo: true,
+      graphLines: out ? out.split(/\r?\n/) : [],
+      checkpoints,
+    };
+  } catch {
+    return { inGitRepo: true, graphLines: [], checkpoints };
+  }
+}

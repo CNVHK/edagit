@@ -529,15 +529,15 @@ export function renderHtmlDiffReport(
   <style>
     :root {
       --eda-blue: #1677ff;
-      --eda-blue-soft: #e6f4ff;
-      --bg: #ffffff;
-      --bg-subtle: #f5f7fa;
-      --border: #dce3ec;
-      --text: #1f2328;
-      --text-muted: #59636e;
-      --green: #16a34a;
-      --red: #dc2626;
-      --amber: #d97706;
+      --eda-blue-soft: rgba(22, 119, 255, 0.14);
+      --bg: #0d1117;
+      --bg-subtle: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --text-muted: #8b949e;
+      --green: #3fb950;
+      --red: #f85149;
+      --amber: #d29922;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
@@ -557,18 +557,18 @@ export function renderHtmlDiffReport(
     @media (max-width: 1024px) { .workspace { grid-template-columns: 1fr; overflow-y: auto; } }
 
     /* Left: Real PCB CAD Viewport */
-    .viewport-col { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; background: #fafbfd; }
+    .viewport-col { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; background: #0b0f17; }
     .cad-toolbar { height: 38px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; }
     .tool-group { display: flex; align-items: center; gap: 6px; }
-    .btn { background: #fff; border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; line-height: 1.2; }
-    .btn:hover { border-color: var(--eda-blue); color: var(--eda-blue); }
+    .btn { background: #21262d; border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; line-height: 1.2; }
+    .btn:hover { border-color: var(--eda-blue); color: #58a6ff; }
     .btn.active { background: var(--eda-blue); border-color: var(--eda-blue); color: #fff; }
     .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
     .cad-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; background: #f8fafc; }
     .cad-stage:active { cursor: grabbing; }
-    .cad-stage.dark-pcb { background: #141923; }
+    .cad-stage.dark-pcb { background: #0b1018; }
     .cad-svg { width: 100%; height: 100%; display: block; }
-    .cad-hint { position: absolute; left: 12px; bottom: 10px; background: rgba(255,255,255,0.9); border: 1px solid var(--border); padding: 3px 8px; border-radius: 4px; font-size: 11px; color: var(--text-muted); pointer-events: none; }
+    .cad-hint { position: absolute; left: 12px; bottom: 10px; background: rgba(22,27,34,0.88); border: 1px solid var(--border); padding: 3px 8px; border-radius: 4px; font-size: 11px; color: var(--text-muted); pointer-events: none; }
 
     /* SVG Real PCB Styling — Light Engineering Sheet Default */
     .grid-line { stroke: #e5ebf3; }
@@ -625,13 +625,13 @@ export function renderHtmlDiffReport(
 
     /* Right: Structured Review Sidebar */
     .sidebar { overflow-y: auto; padding: 14px; background: var(--bg); }
-    .panel { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 14px; background: #fff; }
-    .panel-hd { background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 8px 12px; font-weight: 600; font-size: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
+    .panel { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 14px; background: #161b22; }
+    .panel-hd { background: #1c2128; border-bottom: 1px solid var(--border); padding: 8px 12px; font-weight: 600; font-size: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
     .panel-bd { padding: 0; }
     .empty { padding: 12px; color: var(--text-muted); font-size: 12px; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th { text-align: left; padding: 6px 10px; background: #fafbfd; border-bottom: 1px solid var(--border); color: var(--text-muted); font-weight: 600; }
-    td { padding: 7px 10px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
+    th { text-align: left; padding: 6px 10px; background: #161b22; border-bottom: 1px solid var(--border); color: var(--text-muted); font-weight: 600; }
+    td { padding: 7px 10px; border-bottom: 1px solid #21262d; vertical-align: top; color: var(--text); }
     tr:last-child td { border-bottom: none; }
     tbody tr:hover { background: var(--eda-blue-soft); cursor: pointer; }
     .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -639,14 +639,14 @@ export function renderHtmlDiffReport(
     .small { font-size: 11px; }
     .muted { color: var(--text-muted); }
     .tag { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; }
-    .tag-added { background: #dcfce7; color: #15803d; }
-    .tag-removed { background: #fee2e2; color: #b91c1c; }
-    .tag-modified { background: #fef3c7; color: #b45309; }
+    .tag-added { background: rgba(63, 185, 80, 0.18); color: #3fb950; }
+    .tag-removed { background: rgba(248, 81, 73, 0.18); color: #f85149; }
+    .tag-modified { background: rgba(210, 153, 34, 0.2); color: #e3b341; }
     .v-list { margin: 0; padding: 10px 12px 10px 26px; font-size: 12px; }
-    .v-error { color: #b91c1c; margin-bottom: 4px; }
-    .v-warning { color: #b45309; margin-bottom: 4px; }
-    .rollback-box { border-top: 1px solid var(--border); padding: 8px 12px; background: var(--bg-subtle); }
-    .rollback-box pre { margin: 4px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--eda-blue); white-space: pre-wrap; }
+    .v-error { color: #ff7b72; margin-bottom: 4px; }
+    .v-warning { color: #e3b341; margin-bottom: 4px; }
+    .rollback-box { border-top: 1px solid var(--border); padding: 8px 12px; background: #0d1117; }
+    .rollback-box pre { margin: 4px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #58a6ff; white-space: pre-wrap; }
   </style>
 </head>
 <body>
@@ -672,7 +672,7 @@ export function renderHtmlDiffReport(
             <button class="btn" onclick="resetView()">适应画布</button>
             <button class="btn" onclick="zoomBy(0.8)">放大 +</button>
             <button class="btn" onclick="zoomBy(1.25)">缩小 -</button>
-            <button class="btn" id="btn-theme" onclick="togglePcbTheme()">切换深色铜层</button>
+            <button class="btn" id="btn-theme" onclick="togglePcbTheme()">切换浅色图纸</button>
           </div>
           <div class="tool-group">
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-pads', !this.checked)" />焊盘</label>
@@ -682,7 +682,7 @@ export function renderHtmlDiffReport(
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-diff', !this.checked)" />Diff标注</label>
           </div>
         </div>
-        <div class="cad-stage" id="cad-stage">
+        <div class="cad-stage dark-pcb" id="cad-stage">
           ${pcbSvg}
           <div class="cad-hint">滚轮缩放 · 左键拖拽平移 · 点击右侧器件自动居中聚焦</div>
         </div>

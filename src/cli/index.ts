@@ -19,7 +19,12 @@ import {
 } from '../report/formatter.js';
 import { renderHtmlDiffReport } from '../report/html.js';
 import { writeReleaseBundle } from '../report/ecn.js';
-import { createCheckpoint, listCheckpoints, resolveSnapshot } from '../vcs/git.js';
+import {
+  createCheckpoint,
+  getGitVersionTree,
+  listCheckpoints,
+  resolveSnapshot,
+} from '../vcs/git.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import { startMcpStdioServer } from '../mcp/server.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
@@ -338,6 +343,48 @@ program
       }
     },
   );
+
+program
+  .command('tree')
+  .alias('log')
+  .description('Display Git branch/commit version tree, local checkpoints, and rollback undo stack')
+  .argument('[projectDir]', 'Path to .eprj3 project directory', '.')
+  .option('-n, --limit <count>', 'Maximum commits to display', '20')
+  .action((projectDir: string, opts: { limit: string }) => {
+    const limit = Math.max(1, Number.parseInt(opts.limit, 10) || 20);
+    const tree = getGitVersionTree(projectDir, limit);
+    const undos = listUndoHistory(projectDir);
+
+    console.log(`\nedagit Version Tree (${path.resolve(projectDir)})`);
+    console.log('\n[Git Commit Graph]');
+    if (!tree.inGitRepo) {
+      console.log('  (Not inside a Git repository)');
+    } else if (tree.graphLines.length === 0) {
+      console.log('  (No commits affecting this project yet)');
+    } else {
+      for (const line of tree.graphLines) {
+        console.log(`  ${line}`);
+      }
+    }
+
+    console.log('\n[Local Checkpoints]');
+    if (tree.checkpoints.length === 0) {
+      console.log('  (none)');
+    } else {
+      for (const cp of tree.checkpoints) {
+        console.log(`  • checkpoint:${cp}`);
+      }
+    }
+
+    console.log('\n[Rollback Undo Stack]');
+    if (undos.length === 0) {
+      console.log('  (none)');
+    } else {
+      for (const u of undos) {
+        console.log(`  ↺ ${u.undoId} (${u.timestamp}) — components: [${u.restoredComponents.join(', ')}]`);
+      }
+    }
+  });
 
 const mcpCmd = program.command('mcp').description('Model Context Protocol (MCP) server for AI Agents');
 mcpCmd
