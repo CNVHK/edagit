@@ -11,7 +11,7 @@ function escapeHtml(input: string): string {
  * Left column: Changes (with checkbox scoped rollback + bottom Commit box) & History (Git commits + Checkpoints).
  * Right column: Live 1:1 Real PCB CAD Diff viewport (zoom/pan/layer toggles) + Guardrail status bar.
  */
-export function renderDesktopWorkbenchHtml(projectName: string): string {
+export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): string {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -225,13 +225,16 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
             <label class="chk"><input type="checkbox" checked onchange="toggleLayer('hide-diff', !this.checked)" />Diff标注</label>
           </div>
         </div>
-        <div class="cad-stage dark-pcb" id="cad-stage"></div>
+        <div class="cad-stage dark-pcb" id="cad-stage">
+          <div style="display:flex;align-items:center;justify-content:center;height:100%;color:#8b949e;font-size:13px;">正在加载 PCB 视图...</div>
+        </div>
       </section>
     </div>
   </div>
   <div class="toast" id="toast"></div>
 
   <script>
+    const API_BASE = ${JSON.stringify(apiBase)};
     let currentBase = 'HEAD';
     let currentTarget = 'WORKTREE';
     let initVB = { minX: 0, minY: 0, width: 800, height: 450 };
@@ -260,39 +263,47 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
     }
 
     async function loadStatus() {
-      const res = await fetch('/api/status');
-      const data = await res.json();
-      document.getElementById('proj-name').textContent = data.projectName;
-      document.getElementById('branch-name').textContent = data.branch;
-      document.getElementById('commit-branch').textContent = data.branch;
-      document.getElementById('btn-undo').disabled = !data.undos || data.undos.length === 0;
-      document.getElementById('btn-undo').textContent = data.undos && data.undos.length > 0
-        ? '↺ 取消回滚 (' + data.undos.length + ')'
-        : '↺ 取消回滚 (Undo)';
+      try {
+        const res = await fetch(API_BASE + '/api/status');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        document.getElementById('proj-name').textContent = data.projectName;
+        document.getElementById('branch-name').textContent = data.branch;
+        document.getElementById('commit-branch').textContent = data.branch;
+        document.getElementById('btn-undo').disabled = !data.undos || data.undos.length === 0;
+        document.getElementById('btn-undo').textContent = data.undos && data.undos.length > 0
+          ? '↺ 取消回滚 (' + data.undos.length + ')'
+          : '↺ 取消回滚 (Undo)';
 
-      const histCount = (data.commits?.length || 0) + (data.checkpoints?.length || 0);
-      document.getElementById('cnt-history').textContent = String(histCount);
+        const histCount = (data.commits?.length || 0) + (data.checkpoints?.length || 0);
+        document.getElementById('cnt-history').textContent = String(histCount);
 
-      const hList = document.getElementById('history-list');
-      let html = '';
-      if (data.checkpoints && data.checkpoints.length > 0) {
-        html += '<div class="sec-hd"><span>本地安全快照 (Checkpoints)</span><span>' + data.checkpoints.length + '</span></div>';
-        for (const cp of data.checkpoints) {
-          html += '<div class="commit-item" onclick="selectHistoryDiff(\\'checkpoint:' + cp + '\\', \\'WORKTREE\\', this)">' +
-            '<div class="commit-msg">checkpoint:' + escapeHtmlClient(cp) + '</div>' +
-            '<div class="commit-meta"><span>对比当前工作区</span><span>本地快照</span></div></div>';
+        const hList = document.getElementById('history-list');
+        let html = '';
+        if (data.checkpoints && data.checkpoints.length > 0) {
+          html += '<div class="sec-hd"><span>本地安全快照 (Checkpoints)</span><span>' + data.checkpoints.length + '</span></div>';
+          for (const cp of data.checkpoints) {
+            html += '<div class="commit-item" onclick="selectHistoryDiff(\\'checkpoint:' + cp + '\\', \\'WORKTREE\\', this)">' +
+              '<div class="commit-msg">checkpoint:' + escapeHtmlClient(cp) + '</div>' +
+              '<div class="commit-meta"><span>对比当前工作区</span><span>本地快照</span></div></div>';
+          }
         }
+        html += '<div class="sec-hd"><span>Git 提交历史 (Commits)</span><span>' + (data.commits?.length || 0) + '</span></div>';
+        const commits = data.commits || [];
+        for (let i = 0; i < commits.length; i++) {
+          const c = commits[i];
+          const prev = commits[i + 1] ? commits[i + 1].hash : c.hash + '~1';
+          html += '<div class="commit-item" onclick="selectHistoryDiff(\\'' + prev + '\\', \\'' + c.hash + '\\', this)">' +
+            '<div class="commit-msg">' + escapeHtmlClient(c.subject) + '</div>' +
+            '<div class="commit-meta"><span>' + c.hash + '</span><span>' + c.date + '</span></div></div>';
+        }
+        hList.innerHTML = html;
+      } catch {
+        const targetUrl = API_BASE || 'http://127.0.0.1:19876';
+        const gBar = document.getElementById('guard-bar');
+        gBar.className = 'guard-bar blocked';
+        gBar.innerHTML = '<div>⚠️ 未连接到本地 edagit 服务 (' + escapeHtmlClient(targetUrl) + ')，请先在终端运行 <code>edagit serve &lt;工程目录&gt;</code> 后点击右上角「↻ 刷新」</div>';
       }
-      html += '<div class="sec-hd"><span>Git 提交历史 (Commits)</span><span>' + (data.commits?.length || 0) + '</span></div>';
-      const commits = data.commits || [];
-      for (let i = 0; i < commits.length; i++) {
-        const c = commits[i];
-        const prev = commits[i + 1] ? commits[i + 1].hash : c.hash + '~1';
-        html += '<div class="commit-item" onclick="selectHistoryDiff(\\'' + prev + '\\', \\'' + c.hash + '\\', this)">' +
-          '<div class="commit-msg">' + escapeHtmlClient(c.subject) + '</div>' +
-          '<div class="commit-meta"><span>' + c.hash + '</span><span>' + c.date + '</span></div></div>';
-      }
-      hList.innerHTML = html;
     }
 
     function escapeHtmlClient(s) {
@@ -328,8 +339,23 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
       updateSelectionUI();
       document.getElementById('compare-label').textContent = base + ' → ' + target;
 
-      const res = await fetch('/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target));
-      const data = await res.json();
+      let data;
+      try {
+        const res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        data = await res.json();
+      } catch {
+        const targetUrl = API_BASE || 'http://127.0.0.1:19876';
+        const gBar = document.getElementById('guard-bar');
+        gBar.className = 'guard-bar blocked';
+        gBar.innerHTML = '<div>⚠️ 未连接到本地 edagit 服务 (' + escapeHtmlClient(targetUrl) + ')，请先在终端运行 <code>edagit serve &lt;工程目录&gt;</code> 后点击右上角「↻ 刷新」</div>';
+        const stage = document.getElementById('cad-stage');
+        stage.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#8b949e;gap:10px;padding:20px;text-align:center;">' +
+          '<div style="font-size:14px;color:#e6edf3;font-weight:600;">未检测到本地 edagit 服务</div>' +
+          '<div style="font-family:ui-monospace,Consolas,monospace;background:#161b22;border:1px solid #30363d;padding:8px 14px;border-radius:6px;color:#58a6ff;">edagit serve &lt;你的 .eprj3 工程目录&gt;</div>' +
+          '<div style="font-size:12px;">启动后点击右上角「↻ 刷新」即可加载真实 PCB Diff 视图</div></div>';
+        return;
+      }
       if (data.ok === false) {
         showToast('加载失败: ' + data.error);
         return;
@@ -406,7 +432,7 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
     }
 
     async function quickRollbackComp(des) {
-      const res = await fetch('/api/rollback', {
+      const res = await fetch(API_BASE + '/api/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ base: currentBase, components: [des] }),
@@ -421,7 +447,7 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
     }
 
     async function rollbackSelected() {
-      const res = await fetch('/api/rollback', {
+      const res = await fetch(API_BASE + '/api/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -440,7 +466,7 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
     }
 
     async function doUndo() {
-      const res = await fetch('/api/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const res = await fetch(API_BASE + '/api/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const data = await res.json();
       if (data.ok) {
         showToast('已撤销上次局部回滚 (' + data.result.undoId + ')');
@@ -453,7 +479,7 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
     async function doCheckpoint() {
       const name = prompt('输入快照名称（留空自动按时间命名）:', '');
       if (name === null) return;
-      const res = await fetch('/api/checkpoint', {
+      const res = await fetch(API_BASE + '/api/checkpoint', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim() || undefined }),
@@ -471,7 +497,7 @@ export function renderDesktopWorkbenchHtml(projectName: string): string {
       const input = document.getElementById('commit-msg');
       const message = input.value.trim();
       if (!message) { showToast('请先填写 Commit 说明'); return; }
-      const res = await fetch('/api/commit', {
+      const res = await fetch(API_BASE + '/api/commit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message }),
