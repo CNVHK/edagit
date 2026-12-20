@@ -1,0 +1,27 @@
+version: 1
+modules:
+  P1:
+    components:
+      - U1
+      - R1
+      - R2
+      - R3
+      - R4
+      - R5
+    nets: []
+  PCB1:
+    components: []
+    nets:
+      - GND
+      - $1N6
+      - $1N5
+      - $1N4
+      - $1N3
+      - +5V
+lockedModules: []
+checks:
+  preventScopeViolation: true
+  preventNetDisconnect: true
+  preventDanglingNets: true
+  preventRuleDowngrade: true
+  requireBomMetadata: true
