@@ -227,7 +227,22 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     })
     .join('\n');
 
-  // 2. Copper Tracks Layer (true EasyEDA Pro layer colors + separate .layer-diff halo)
+  // Build component -> connected nets index for Cross-Probe net highlighting
+  const compToNets = new Map<string, Set<string>>();
+  for (const netMap of [base.nets, target.nets]) {
+    for (const [netName, netEnt] of netMap.entries()) {
+      for (const pin of netEnt.pins) {
+        const dotIdx = pin.indexOf('.');
+        const des = dotIdx > 0 ? pin.slice(0, dotIdx) : '';
+        if (!des) continue;
+        const set = compToNets.get(des) ?? new Set<string>();
+        set.add(netName);
+        compToNets.set(des, set);
+      }
+    }
+  }
+
+  // 2. Copper Tracks Layer (true EasyEDA Pro layer colors + separate .layer-diff halo + Cross-Probe data-net)
   const trackSvg = allTracks
     .map((t) => {
       const layerCls = t.ent.layerId === 2 ? 'copper-bot' : 'copper-top';
@@ -236,13 +251,15 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       const x2 = t.ent.x2.toFixed(2);
       const y2 = flipY(t.ent.y2).toFixed(2);
       const w = Math.max(6, t.ent.width);
+      const netAttr = t.ent.netName ? ` data-net="${escapeHtml(t.ent.netName)}"` : '';
+      const netCls = t.ent.netName ? ' net-geom' : '';
       const diffHalo =
         t.status === 'added'
-          ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-added-stroke" stroke-width="${w + 10}" stroke-linecap="round" opacity="0.45" />`
+          ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-added-stroke${netCls}"${netAttr} stroke-width="${w + 10}" stroke-linecap="round" opacity="0.45" />`
           : t.status === 'removed'
-            ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-removed-stroke" stroke-width="${w + 8}" stroke-linecap="round" opacity="0.7" />`
+            ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-removed-stroke${netCls}"${netAttr} stroke-width="${w + 8}" stroke-linecap="round" opacity="0.7" />`
             : '';
-      return `${diffHalo}<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}" stroke-width="${w}" stroke-linecap="round" />`;
+      return `${diffHalo}<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
     })
     .join('\n');
 
@@ -251,13 +268,15 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     .map((v) => {
       const r = Math.max(10, v.ent.diameter / 2);
       const hr = Math.max(4, (v.ent.holeDiameter ?? v.ent.diameter * 0.5) / 2);
+      const netAttr = v.ent.netName ? ` data-net="${escapeHtml(v.ent.netName)}"` : '';
+      const netCls = v.ent.netName ? ' net-geom' : '';
       const diffRing =
         v.status === 'added'
           ? `<circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${(r + 6).toFixed(2)}" fill="none" stroke="#4ade80" stroke-width="3" stroke-dasharray="6,4" class="layer-diff" />`
           : v.status === 'removed'
             ? `<circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${(r + 6).toFixed(2)}" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6,4" class="layer-diff" />`
             : '';
-      return `<g class="via-item">
+      return `<g class="via-item${netCls}"${netAttr}>
         ${diffRing}
         <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${r.toFixed(2)}" class="pad-multi" />
         <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${hr.toFixed(2)}" class="drill-hole" />
@@ -269,6 +288,8 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     .map((p) => {
       const sx = p.ent.x.toFixed(2);
       const sy = flipY(p.ent.y).toFixed(2);
+      const netAttr = p.ent.netName ? ` data-net="${escapeHtml(p.ent.netName)}"` : '';
+      const netCls = p.ent.netName ? ' net-geom' : '';
       const padClass =
         p.ent.layerId === 12
           ? 'pad-multi'
@@ -289,7 +310,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
         p.ent.holeWidth && p.ent.holeWidth > 0
           ? `<circle cx="0" cy="0" r="${(p.ent.holeWidth / 2).toFixed(2)}" class="drill-hole" />`
           : '';
-      return `<g transform="translate(${sx},${sy}) rotate(${(-p.ent.angle).toFixed(1)})">${diffRing}${geom}${hole}</g>`;
+      return `<g class="${netCls.trim()}"${netAttr} transform="translate(${sx},${sy}) rotate(${(-p.ent.angle).toFixed(1)})">${diffRing}${geom}${hole}</g>`;
     })
     .join('\n');
 
@@ -298,7 +319,9 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     .map((p) => {
       const pts = p.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
       const cls = p.ent.layerId === 2 ? 'pour-bot' : 'pour-top';
-      return `<polygon points="${pts}" class="${cls}" />`;
+      const netAttr = p.ent.netName ? ` data-net="${escapeHtml(p.ent.netName)}"` : '';
+      const netCls = p.ent.netName ? ' net-geom' : '';
+      return `<polygon points="${pts}" class="${cls}${netCls}"${netAttr} />`;
     })
     .join('\n');
 
@@ -415,19 +438,14 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       const centerX = (boxX + boxW / 2).toFixed(1);
       const centerY = (boxY + boxH / 2).toFixed(1);
 
-      const diffOverlay =
-        c.status !== 'unchanged'
-          ? `<rect x="${boxX.toFixed(1)}" y="${boxY.toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" class="diff-box diff-${c.status}" />`
-          : '';
-
       const labelSize = Math.max(24, Math.min(44, Math.min(boxW, boxH) * 0.35));
       const tagPrefix =
         c.status === 'added' ? '+' : c.status === 'removed' ? '-' : c.status === 'modified' ? '~' : '';
+      const connectedNets = [...(compToNets.get(c.des) ?? [])].join(',');
 
-      return `<g class="pcb-comp" data-id="${escapeHtml(c.des)}" data-cx="${centerX}" data-cy="${centerY}" data-bw="${boxW.toFixed(1)}" data-bh="${boxH.toFixed(1)}">
+      return `<g class="pcb-comp" data-id="${escapeHtml(c.des)}" data-nets="${escapeHtml(connectedNets)}" data-cx="${centerX}" data-cy="${centerY}" data-bw="${boxW.toFixed(1)}" data-bh="${boxH.toFixed(1)}">
         <g class="layer-silk">${silkParts.join('')}</g>
         <g class="layer-pads">${padParts.join('')}</g>
-        <g class="layer-diff">${diffOverlay}</g>
         <text x="${(boxX + 6).toFixed(1)}" y="${(boxY - 8).toFixed(1)}" class="comp-designator status-${c.status}" font-size="${labelSize.toFixed(1)}">${escapeHtml(tagPrefix + c.des)}</text>
       </g>`;
     })
@@ -580,7 +598,7 @@ export function renderHtmlDiffReport(
             : c.changes
                 .map((ch) => `${ch.field}: ${JSON.stringify(ch.before)} → ${JSON.stringify(ch.after)}`)
                 .join('; ');
-      return `<tr onclick="focusComponent('${escapeHtml(c.designator)}')">
+      return `<tr onclick="focusComponent('${escapeHtml(c.designator)}', this)">
         <td><span class="tag tag-${c.kind}">${c.kind.toUpperCase()}</span></td>
         <td class="mono bold">${escapeHtml(c.designator)}</td>
         <td>${escapeHtml(detail)}</td>
@@ -596,7 +614,7 @@ export function renderHtmlDiffReport(
       ]
         .filter(Boolean)
         .join(' | ');
-      return `<tr>
+      return `<tr onclick="focusNet('${escapeHtml(n.name)}', this)">
         <td><span class="tag tag-${n.kind}">${n.kind.toUpperCase()}</span></td>
         <td class="mono bold">${escapeHtml(n.name)}</td>
         <td class="mono small">${escapeHtml(delta || '—')}</td>
@@ -720,11 +738,30 @@ export function renderHtmlDiffReport(
     .comp-designator.status-added { fill: #15803d; }
     .comp-designator.status-removed { fill: #b91c1c; }
     .comp-designator.status-modified { fill: #b45309; }
-    .diff-box { fill-opacity: 0.08; stroke-width: 5; stroke-dasharray: 14,7; }
-    .diff-box.diff-added { fill: #16a34a; stroke: #16a34a; }
-    .diff-box.diff-removed { fill: #dc2626; stroke: #dc2626; }
-    .diff-box.diff-modified { fill: #d97706; stroke: #d97706; }
-    .pcb-comp.focused .diff-box, .pcb-comp.focused .fp-silk { stroke: #1677ff !important; stroke-width: 8 !important; }
+    /* Native EDA Cross-Probe Highlight & Dim (no bounding boxes) */
+    .has-highlight .pcb-comp,
+    .has-highlight .sch-comp,
+    .has-highlight .layer-tracks line,
+    .has-highlight .layer-vias .via-item,
+    .has-highlight .layer-pours polygon,
+    .has-highlight .layer-silk text,
+    .has-highlight .layer-pads > g {
+      opacity: 0.2;
+      transition: opacity 0.12s ease;
+    }
+    .has-highlight .pcb-comp.focused,
+    .has-highlight .sch-comp.focused,
+    .has-highlight .net-geom.focused {
+      opacity: 1 !important;
+      filter: drop-shadow(0 0 8px #38bdf8) brightness(1.35);
+    }
+    .has-highlight line.net-geom.focused {
+      stroke-width: 16;
+    }
+    tbody tr.selected {
+      background: rgba(22, 119, 255, 0.22);
+      box-shadow: inset 2px 0 0 #1677ff;
+    }
 
     /* Dark PCB Mode Override — EasyEDA Pro Default Layer Colors */
     .dark-pcb .grid-line { stroke: #181c24; }
@@ -940,12 +977,13 @@ export function renderHtmlDiffReport(
       zoomBy(e.deltaY > 0 ? 1.15 : 0.87, rx, ry);
     }, { passive: false });
 
-    let dragging = false, startX = 0, startY = 0, startVB = null;
+    let dragging = false, moved = false, startX = 0, startY = 0, startVB = null;
     stage.addEventListener('mousedown', (e) => {
-      dragging = true; startX = e.clientX; startY = e.clientY; startVB = { ...vb };
+      dragging = true; moved = false; startX = e.clientX; startY = e.clientY; startVB = { ...vb };
     });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 4) moved = true;
       const rect = stage.getBoundingClientRect();
       const dx = (e.clientX - startX) * (startVB.width / rect.width);
       const dy = (e.clientY - startY) * (startVB.height / rect.height);
@@ -953,7 +991,10 @@ export function renderHtmlDiffReport(
       vb.minY = startVB.minY - dy;
       applyVB();
     });
-    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mouseup', () => {
+      if (dragging && !moved) clearHighlight();
+      dragging = false;
+    });
 
     function togglePcbTheme() {
       const dark = stage.classList.toggle('dark-pcb');
@@ -962,21 +1003,64 @@ export function renderHtmlDiffReport(
     function toggleLayer(cls, hidden) {
       stage.classList.toggle(cls, hidden);
     }
-    function focusComponent(id) {
-      document.querySelectorAll('.pcb-comp').forEach(el => el.classList.remove('focused'));
-      const el = document.querySelector('.pcb-comp[data-id="' + CSS.escape(id) + '"]');
-      if (!el) return;
-      el.classList.add('focused');
-      const cx = Number(el.getAttribute('data-cx'));
-      const cy = Number(el.getAttribute('data-cy'));
-      const bw = Number(el.getAttribute('data-bw'));
-      const bh = Number(el.getAttribute('data-bh'));
-      const pad = Math.max(bw, bh, 220) * 1.4;
-      vb.width = pad * 1.6;
-      vb.height = pad;
-      vb.minX = cx - vb.width / 2;
-      vb.minY = cy - vb.height / 2;
+    function clearHighlight() {
+      stage.classList.remove('has-highlight');
+      document.querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
+      document.querySelectorAll('tbody tr.selected').forEach(el => el.classList.remove('selected'));
+    }
+    function frameElements(els) {
+      if (!els.length) return;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const el of els) {
+        try {
+          const b = el.getBBox();
+          if (b.width === 0 && b.height === 0) continue;
+          minX = Math.min(minX, b.x);
+          minY = Math.min(minY, b.y);
+          maxX = Math.max(maxX, b.x + b.width);
+          maxY = Math.max(maxY, b.y + b.height);
+        } catch {}
+      }
+      if (!Number.isFinite(minX)) return;
+      const bw = Math.max(maxX - minX, 200);
+      const bh = Math.max(maxY - minY, 140);
+      const pad = Math.max(bw, bh) * 0.45;
+      vb.width = bw + pad * 2;
+      vb.height = bh + pad * 1.4;
+      vb.minX = minX - pad;
+      vb.minY = minY - pad * 0.7;
       applyVB();
+    }
+    function focusComponent(id, rowEl) {
+      clearHighlight();
+      if (rowEl) rowEl.classList.add('selected');
+      const matches = [...stage.querySelectorAll('.pcb-comp[data-id="' + CSS.escape(id) + '"], .sch-comp[data-id="' + CSS.escape(id) + '"]')];
+      if (!matches.length) return;
+      stage.classList.add('has-highlight');
+      matches.forEach(el => el.classList.add('focused'));
+      frameElements(matches);
+    }
+    function focusNet(netName, rowEl) {
+      clearHighlight();
+      if (rowEl) rowEl.classList.add('selected');
+      const matched = [];
+      stage.querySelectorAll('[data-net]').forEach(el => {
+        if (el.getAttribute('data-net') === netName) {
+          el.classList.add('focused');
+          matched.push(el);
+        }
+      });
+      stage.querySelectorAll('.pcb-comp[data-nets]').forEach(el => {
+        const list = (el.getAttribute('data-nets') || '').split(',');
+        if (list.includes(netName)) {
+          el.classList.add('focused');
+          matched.push(el);
+        }
+      });
+      if (matched.length > 0) {
+        stage.classList.add('has-highlight');
+        frameElements(matched);
+      }
     }
   </script>
 </body>

@@ -134,11 +134,26 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     .comp-designator.status-added { fill: #15803d; }
     .comp-designator.status-removed { fill: #b91c1c; }
     .comp-designator.status-modified { fill: #b45309; }
-    .diff-box { fill-opacity: 0.08; stroke-width: 5; stroke-dasharray: 14,7; }
-    .diff-box.diff-added { fill: #3fb950; stroke: #3fb950; }
-    .diff-box.diff-removed { fill: #f85149; stroke: #f85149; }
-    .diff-box.diff-modified { fill: #e3b341; stroke: #e3b341; }
-    .pcb-comp.focused .diff-box, .pcb-comp.focused .fp-silk { stroke: #1677ff !important; stroke-width: 9 !important; }
+    /* Native EDA Cross-Probe Highlight & Dim (no bounding boxes) */
+    .has-highlight .pcb-comp,
+    .has-highlight .sch-comp,
+    .has-highlight .layer-tracks line,
+    .has-highlight .layer-vias .via-item,
+    .has-highlight .layer-pours polygon,
+    .has-highlight .layer-silk text,
+    .has-highlight .layer-pads > g {
+      opacity: 0.2;
+      transition: opacity 0.12s ease;
+    }
+    .has-highlight .pcb-comp.focused,
+    .has-highlight .sch-comp.focused,
+    .has-highlight .net-geom.focused {
+      opacity: 1 !important;
+      filter: drop-shadow(0 0 8px #38bdf8) brightness(1.35);
+    }
+    .has-highlight line.net-geom.focused {
+      stroke-width: 16;
+    }
 
     .dark-pcb .grid-line { stroke: #181c24; }
     .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.02); }
@@ -429,7 +444,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       }
       for (const c of d.components) {
         const ent = c.after || c.before || {};
-        html += '<div class="item-row" onclick="focusComponent(\\'' + c.designator + '\\')">' +
+        html += '<div class="item-row" onclick="focusComponent(\\'' + c.designator + '\\', this)">' +
           '<div class="item-left">' +
           (isWorktree ? '<input type="checkbox" onclick="event.stopPropagation();toggleCompSel(\\'' + c.designator + '\\', this.checked)" />' : '') +
           '<span class="badge b-' + c.kind + '">' + c.kind[0].toUpperCase() + '</span>' +
@@ -442,7 +457,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       html += '<div class="sec-hd"><span>网络拓扑变更 (Nets)</span><span>' + d.nets.length + '</span></div>';
       for (const n of d.nets) {
         const delta = (n.addedPins.length ? '+' + n.addedPins.join(',') : '') + ' ' + (n.removedPins.length ? '-' + n.removedPins.join(',') : '');
-        html += '<div class="item-row">' +
+        html += '<div class="item-row" onclick="focusNet(\\'' + n.name + '\\', this)">' +
           '<div class="item-left">' +
           (isWorktree ? '<input type="checkbox" onclick="event.stopPropagation();toggleNetSel(\\'' + n.name + '\\', this.checked)" />' : '') +
           '<span class="badge b-' + n.kind + '">' + n.kind[0].toUpperCase() + '</span>' +
@@ -596,33 +611,84 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       const r = stageEl.getBoundingClientRect();
       zoomBy(e.deltaY > 0 ? 1.15 : 0.87, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     }, { passive: false });
-    let dragging = false, sx = 0, sy = 0, svb = null;
-    stageEl.addEventListener('mousedown', (e) => { dragging = true; sx = e.clientX; sy = e.clientY; svb = { ...vb }; });
+    let dragging = false, moved = false, sx = 0, sy = 0, svb = null;
+    stageEl.addEventListener('mousedown', (e) => { dragging = true; moved = false; sx = e.clientX; sy = e.clientY; svb = { ...vb }; });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 4) moved = true;
       const r = stageEl.getBoundingClientRect();
       vb.minX = svb.minX - (e.clientX - sx) * (svb.width / r.width);
       vb.minY = svb.minY - (e.clientY - sy) * (svb.height / r.height);
       applyVB();
     });
-    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mouseup', () => {
+      if (dragging && !moved) clearHighlight();
+      dragging = false;
+    });
 
     function togglePcbTheme() {
       const dark = stageEl.classList.toggle('dark-pcb');
       document.getElementById('btn-theme').textContent = dark ? '切换浅色图纸' : '切换深色铜层';
     }
     function toggleLayer(cls, hidden) { stageEl.classList.toggle(cls, hidden); }
-    function focusComponent(id) {
-      document.querySelectorAll('.pcb-comp').forEach(el => el.classList.remove('focused'));
-      const el = document.querySelector('.pcb-comp[data-id="' + CSS.escape(id) + '"]');
-      if (!el) return;
-      el.classList.add('focused');
-      const cx = Number(el.getAttribute('data-cx')), cy = Number(el.getAttribute('data-cy'));
-      const bw = Number(el.getAttribute('data-bw')), bh = Number(el.getAttribute('data-bh'));
-      const pad = Math.max(bw, bh, 220) * 1.4;
-      vb.width = pad * 1.6; vb.height = pad;
-      vb.minX = cx - vb.width / 2; vb.minY = cy - vb.height / 2;
+    function clearHighlight() {
+      stageEl.classList.remove('has-highlight');
+      document.querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
+      document.querySelectorAll('.item-row.selected').forEach(el => el.classList.remove('selected'));
+    }
+    function frameElements(els) {
+      if (!els.length) return;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const el of els) {
+        try {
+          const b = el.getBBox();
+          if (b.width === 0 && b.height === 0) continue;
+          minX = Math.min(minX, b.x);
+          minY = Math.min(minY, b.y);
+          maxX = Math.max(maxX, b.x + b.width);
+          maxY = Math.max(maxY, b.y + b.height);
+        } catch {}
+      }
+      if (!Number.isFinite(minX)) return;
+      const bw = Math.max(maxX - minX, 200);
+      const bh = Math.max(maxY - minY, 140);
+      const pad = Math.max(bw, bh) * 0.45;
+      vb.width = bw + pad * 2;
+      vb.height = bh + pad * 1.4;
+      vb.minX = minX - pad;
+      vb.minY = minY - pad * 0.7;
       applyVB();
+    }
+    function focusComponent(id, rowEl) {
+      clearHighlight();
+      if (rowEl) rowEl.classList.add('selected');
+      const matches = [...stageEl.querySelectorAll('.pcb-comp[data-id="' + CSS.escape(id) + '"], .sch-comp[data-id="' + CSS.escape(id) + '"]')];
+      if (!matches.length) return;
+      stageEl.classList.add('has-highlight');
+      matches.forEach(el => el.classList.add('focused'));
+      frameElements(matches);
+    }
+    function focusNet(netName, rowEl) {
+      clearHighlight();
+      if (rowEl) rowEl.classList.add('selected');
+      const matched = [];
+      stageEl.querySelectorAll('[data-net]').forEach(el => {
+        if (el.getAttribute('data-net') === netName) {
+          el.classList.add('focused');
+          matched.push(el);
+        }
+      });
+      stageEl.querySelectorAll('.pcb-comp[data-nets]').forEach(el => {
+        const list = (el.getAttribute('data-nets') || '').split(',');
+        if (list.includes(netName)) {
+          el.classList.add('focused');
+          matched.push(el);
+        }
+      });
+      if (matched.length > 0) {
+        stageEl.classList.add('has-highlight');
+        frameElements(matched);
+      }
     }
 
     refreshAll();
