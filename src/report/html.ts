@@ -1109,13 +1109,6 @@ export function renderHtmlDiffReport(
           matched.push(el);
         }
       });
-      stage.querySelectorAll('.pcb-comp[data-nets], .sch-comp[data-nets]').forEach(el => {
-        const list = (el.getAttribute('data-nets') || '').split(',');
-        if (list.includes(netName)) {
-          el.classList.add('focused');
-          matched.push(el);
-        }
-      });
       if (matched.length > 0) {
         stage.classList.add('has-highlight');
       }
