@@ -242,7 +242,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     }
   }
 
-  // 2. Copper Tracks Layer (true EasyEDA Pro crisp layer colors + Cross-Probe data-net)
+  // 2. Copper Tracks Layer (true EasyEDA Pro crisp layer colors + SVG Arc support + Cross-Probe data-net)
   const trackSvg = allTracks
     .map((t) => {
       const layerCls = t.ent.layerId === 2 ? 'copper-bot' : 'copper-top';
@@ -253,6 +253,23 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       const w = Math.max(6, t.ent.width);
       const netAttr = t.ent.netName ? ` data-net="${escapeHtml(t.ent.netName)}"` : '';
       const netCls = t.ent.netName ? ' net-geom' : '';
+      if (
+        t.ent.isArc &&
+        typeof t.ent.arcAngle === 'number' &&
+        Number.isFinite(t.ent.arcAngle) &&
+        t.ent.arcAngle !== 0 &&
+        Math.abs(t.ent.arcAngle) < 360
+      ) {
+        const d = Math.hypot(t.ent.x2 - t.ent.x1, t.ent.y2 - t.ent.y1);
+        const sinHalf = Math.sin((Math.abs(t.ent.arcAngle) * Math.PI) / 360);
+        if (d > 1e-4 && sinHalf > 1e-6) {
+          const r = d / 2 / sinHalf;
+          const largeArc = Math.abs(t.ent.arcAngle) > 180 ? 1 : 0;
+          // flipY maps Y-up (EasyEDA) to Y-down (SVG), so CCW positive angle -> sweep=0
+          const sweep = t.ent.arcAngle > 0 ? 0 : 1;
+          return `<path d="M ${x1} ${y1} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArc} ${sweep} ${x2} ${y2}" fill="none" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
+        }
+      }
       return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
     })
     .join('\n');
@@ -533,6 +550,21 @@ export function renderRealSchematicSvg(base: CircuitIR, target: CircuitIR, diff:
     })
     .join('\n');
 
+  // Build component -> connected nets index for Schematic Cross-Probe highlighting
+  const compToNets = new Map<string, Set<string>>();
+  for (const netMap of [base.nets, target.nets]) {
+    for (const [netName, netEnt] of netMap.entries()) {
+      for (const pin of netEnt.pins) {
+        const dotIdx = pin.indexOf('.');
+        const des = dotIdx > 0 ? pin.slice(0, dotIdx) : '';
+        if (!des) continue;
+        const set = compToNets.get(des) ?? new Set<string>();
+        set.add(netName);
+        compToNets.set(des, set);
+      }
+    }
+  }
+
   const compSvg = schComps
     .map((c) => {
       const sx = c.x;
@@ -550,7 +582,8 @@ export function renderRealSchematicSvg(base: CircuitIR, target: CircuitIR, diff:
       const fontSz = Math.max(7, span * 0.025);
       const prefix =
         c.status === 'added' ? '+' : c.status === 'removed' ? '-' : c.status === 'modified' ? '~' : '';
-      return `<g class="sch-comp" data-id="${escapeHtml(c.des)}">
+      const connectedNets = [...(compToNets.get(c.des) ?? [])].join(',');
+      return `<g class="sch-comp" data-id="${escapeHtml(c.des)}" data-nets="${escapeHtml(connectedNets)}">
         <rect x="${(sx - bw / 2).toFixed(1)}" y="${(sy - bh / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="rgba(59,130,246,0.12)" stroke="${stroke}" stroke-width="${Math.max(1.2, span * 0.004).toFixed(1)}" />
         <text x="${sx.toFixed(1)}" y="${(sy - bh * 0.1).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-size="${fontSz.toFixed(1)}" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escapeHtml(prefix + c.des)}</text>
         <text x="${sx.toFixed(1)}" y="${(sy + bh * 0.28).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="${(fontSz * 0.72).toFixed(1)}" font-family="ui-monospace,Consolas,monospace">${escapeHtml((c.value || '').slice(0, 12))}</text>
@@ -741,6 +774,7 @@ export function renderHtmlDiffReport(
     .has-highlight .pcb-comp,
     .has-highlight .sch-comp,
     .has-highlight .layer-tracks line,
+    .has-highlight .layer-tracks path,
     .has-highlight .layer-vias .via-item,
     .has-highlight .layer-pours polygon,
     .has-highlight .layer-silk text,
@@ -753,11 +787,13 @@ export function renderHtmlDiffReport(
     .has-highlight .net-geom.focused {
       opacity: 1 !important;
     }
-    .has-highlight line.net-geom.focused.copper-top {
+    .has-highlight line.net-geom.focused.copper-top,
+    .has-highlight path.net-geom.focused.copper-top {
       stroke: #ff9aa2 !important;
       opacity: 1 !important;
     }
-    .has-highlight line.net-geom.focused.copper-bot {
+    .has-highlight line.net-geom.focused.copper-bot,
+    .has-highlight path.net-geom.focused.copper-bot {
       stroke: #80c4ff !important;
       opacity: 1 !important;
     }
@@ -1073,7 +1109,7 @@ export function renderHtmlDiffReport(
           matched.push(el);
         }
       });
-      stage.querySelectorAll('.pcb-comp[data-nets]').forEach(el => {
+      stage.querySelectorAll('.pcb-comp[data-nets], .sch-comp[data-nets]').forEach(el => {
         const list = (el.getAttribute('data-nets') || '').split(',');
         if (list.includes(netName)) {
           el.classList.add('focused');

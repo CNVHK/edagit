@@ -131,5 +131,16 @@ describe('edagit Desktop Workbench Server (HTTP API)', () => {
     };
     expect(emptyDiffData.diff.summary.componentsAdded).toBeGreaterThanOrEqual(5);
     expect(emptyDiffData.svg).toContain('pcb-svg');
+
+    // 8. GET /api/events (SSE stream returns connected event)
+    const ac = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/events`, { signal: ac.signal });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    const firstText = new TextDecoder().decode(firstChunk.value);
+    expect(firstText).toContain('"type":"connected"');
+    ac.abort();
   }, 20000);
 });

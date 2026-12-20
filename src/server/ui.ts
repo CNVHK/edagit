@@ -143,6 +143,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     .has-highlight .pcb-comp,
     .has-highlight .sch-comp,
     .has-highlight .layer-tracks line,
+    .has-highlight .layer-tracks path,
     .has-highlight .layer-vias .via-item,
     .has-highlight .layer-pours polygon,
     .has-highlight .layer-silk text,
@@ -155,11 +156,13 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     .has-highlight .net-geom.focused {
       opacity: 1 !important;
     }
-    .has-highlight line.net-geom.focused.copper-top {
+    .has-highlight line.net-geom.focused.copper-top,
+    .has-highlight path.net-geom.focused.copper-top {
       stroke: #ff9aa2 !important;
       opacity: 1 !important;
     }
-    .has-highlight line.net-geom.focused.copper-bot {
+    .has-highlight line.net-geom.focused.copper-bot,
+    .has-highlight path.net-geom.focused.copper-bot {
       stroke: #80c4ff !important;
       opacity: 1 !important;
     }
@@ -393,7 +396,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       updateSelectionUI();
     }
 
-    async function loadDiff(base, target) {
+    async function loadDiff(base, target, preserveView = false) {
       currentBase = base;
       currentTarget = target;
       selectedComps.clear();
@@ -439,10 +442,12 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       cachedViews.pcb = { svg: data.svg, viewBox: data.viewBox };
       cachedViews.sch = data.schSvg ? { svg: data.schSvg, viewBox: data.schViewBox } : null;
       const chosen = activeCadView === 'sch' && cachedViews.sch ? cachedViews.sch : cachedViews.pcb;
+      const prevVB = preserveView ? { ...vb } : null;
       const stage = document.getElementById('cad-stage');
       stage.innerHTML = chosen.svg;
       initVB = chosen.viewBox;
-      vb = { ...initVB };
+      vb = prevVB || { ...initVB };
+      if (preserveView) applyVB();
 
       // Render Guard Bar
       const gBar = document.getElementById('guard-bar');
@@ -707,7 +712,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
           matched.push(el);
         }
       });
-      stageEl.querySelectorAll('.pcb-comp[data-nets]').forEach(el => {
+      stageEl.querySelectorAll('.pcb-comp[data-nets], .sch-comp[data-nets]').forEach(el => {
         const list = (el.getAttribute('data-nets') || '').split(',');
         if (list.includes(netName)) {
           el.classList.add('focused');
@@ -720,7 +725,38 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       }
     }
 
+    let liveEventSource = null;
+    function connectLiveEvents() {
+      if (typeof EventSource === 'undefined') return;
+      if (liveEventSource) {
+        try { liveEventSource.close(); } catch {}
+        liveEventSource = null;
+      }
+      try {
+        const es = new EventSource(API_BASE + '/api/events');
+        liveEventSource = es;
+        es.onmessage = async (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg && msg.type === 'changed') {
+              await loadStatus();
+              if (currentTarget === 'WORKTREE') {
+                await loadDiff(currentBase, currentTarget, true);
+                showToast('检测到工程已保存，已自动刷新');
+              }
+            }
+          } catch {}
+        };
+        es.onerror = () => {
+          try { es.close(); } catch {}
+          if (liveEventSource === es) liveEventSource = null;
+          setTimeout(connectLiveEvents, 3000);
+        };
+      } catch {}
+    }
+
     refreshAll();
+    connectLiveEvents();
   </script>
 </body>
 </html>`;

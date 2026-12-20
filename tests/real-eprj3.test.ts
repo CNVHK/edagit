@@ -261,7 +261,7 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
 
   it('supports net-scoped PCB rollback (tracks & teardrops) and undo, leaving other nets intact', () => {
     const workDir = cloneRealSample('edagit-net-rb-');
-    const baseSnap = resolveSnapshot('HEAD', REAL_SAMPLE_DIR);
+    const baseSnap = resolveSnapshot('d61ff64', REAL_SAMPLE_DIR);
     try {
       const baseIR = parseEprj3Directory(baseSnap.dir);
       const targetIR = parseEprj3Directory(workDir);
@@ -308,5 +308,26 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     expect(sch.svg).toContain('id="sch-svg"');
     expect(sch.svg).toContain('<line');
     expect(sch.viewBox.width).toBeGreaterThan(0);
+  });
+
+  it('infers schematic-only wire net topology (R8.1 <-> U1.20) and renders PCB ARC tracks as SVG arc paths', () => {
+    const baseSnap = resolveSnapshot('HEAD', REAL_SAMPLE_DIR);
+    try {
+      const baseIR = parseEprj3Directory(baseSnap.dir);
+      const targetIR = parseEprj3Directory(REAL_SAMPLE_DIR);
+      const diff = diffCircuits(baseIR, targetIR);
+
+      // Schematic-only wire between R8.1 and U1.20 should appear in inferred nets
+      const matchingSchNet = [...targetIR.nets.values()].find(
+        (n) => n.pins.includes('R8.1') && n.pins.includes('U1.20'),
+      );
+      expect(matchingSchNet).toBeDefined();
+
+      // PCB ARC tracks (e.g. $1N11) should render as true SVG <path d="M ... A ...">
+      const html = renderHtmlDiffReport(baseIR, targetIR, diff);
+      expect(html).toMatch(/<path d="M [^"]+ A [^"]+"/);
+    } finally {
+      baseSnap.cleanup();
+    }
   });
 });

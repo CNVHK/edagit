@@ -166,10 +166,92 @@ function sendJson(res: http.ServerResponse, status: number, data: unknown) {
   res.end(body);
 }
 
+function computeProjectFingerprint(absProject: string): string {
+  const entries: string[] = [];
+  const walk = (dir: string) => {
+    let items: fs.Dirent[];
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const it of items) {
+      if (it.name === '.git' || it.name === 'node_modules' || it.name === '.edagit') continue;
+      const full = path.join(dir, it.name);
+      if (it.isDirectory()) {
+        walk(full);
+      } else if (
+        it.name.endsWith('.esch2') ||
+        it.name.endsWith('.epcb2') ||
+        it.name.endsWith('.ecfg') ||
+        it.name.endsWith('.eprj3') ||
+        it.name === 'eda-guard.yaml'
+      ) {
+        try {
+          const st = fs.statSync(full);
+          const rel = path.relative(absProject, full).replace(/\\/g, '/');
+          entries.push(`${rel}:${st.mtimeMs}:${st.size}`);
+        } catch {
+          // ignore transient save errors
+        }
+      }
+    }
+  };
+  walk(absProject);
+  // Include .git/HEAD mtime if present
+  try {
+    const gitHead = path.join(absProject, '.git', 'HEAD');
+    if (fs.existsSync(gitHead)) {
+      const st = fs.statSync(gitHead);
+      entries.push(`.git/HEAD:${st.mtimeMs}:${st.size}`);
+    }
+  } catch {
+    // ignore
+  }
+  entries.sort();
+  return entries.join('|');
+}
+
 export function createWorkbenchServer(options: ServeOptions): http.Server {
   const absProject = path.resolve(options.projectDir);
   const defaultPolicy =
     options.policyPath ?? path.join(absProject, 'eda-guard.yaml');
+
+  let revision = 0;
+  let lastFingerprint = computeProjectFingerprint(absProject);
+  const sseClients = new Set<http.ServerResponse>();
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const checkAndBroadcast = () => {
+    const next = computeProjectFingerprint(absProject);
+    if (next === lastFingerprint) return;
+    lastFingerprint = next;
+    revision += 1;
+    const payload = `data: ${JSON.stringify({ type: 'changed', revision })}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.write(payload);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+
+  let watcher: fs.FSWatcher | undefined;
+  try {
+    watcher = fs.watch(absProject, { recursive: true }, () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(checkAndBroadcast, 350);
+    });
+    watcher.on('error', () => {
+      // Fallback interval still handles polling
+    });
+  } catch {
+    // recursive watch may be unsupported on some platforms
+  }
+
+  const pollTimer = setInterval(checkAndBroadcast, 1500);
+  if (typeof pollTimer.unref === 'function') pollTimer.unref();
 
   const loadOptionalPolicy = (): GuardPolicy | undefined => {
     if (!fs.existsSync(defaultPolicy)) return undefined;
@@ -200,6 +282,22 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           'Access-Control-Allow-Origin': '*',
         });
         res.end(html);
+        return;
+      }
+
+      // GET /api/events — Server-Sent Events for live auto-refresh on save
+      if (req.method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.write(`data: ${JSON.stringify({ type: 'connected', revision })}\n\n`);
+        sseClients.add(res);
+        req.on('close', () => {
+          sseClients.delete(res);
+        });
         return;
       }
 
@@ -353,6 +451,27 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+
+  server.on('close', () => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = undefined;
+    }
+    clearInterval(pollTimer);
+    try {
+      watcher?.close();
+    } catch {
+      // ignore
+    }
+    for (const client of sseClients) {
+      try {
+        client.end();
+      } catch {
+        // ignore
+      }
+    }
+    sseClients.clear();
   });
 
   return server;

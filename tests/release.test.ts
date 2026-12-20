@@ -23,9 +23,9 @@ describe('edagit release ECN bundle', () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edagit-release-'));
     tempDirs.push(outDir);
 
-    // Compare commit where edagit_test was blank frame vs current HEAD with ESP32S3 + R1~R4
+    // Compare commit where edagit_test was blank frame vs baseline commit with ESP32S3 + R1~R4
     const baseSnap = resolveSnapshot('3528391', projectDir);
-    const targetSnap = resolveSnapshot('HEAD', projectDir);
+    const targetSnap = resolveSnapshot('d61ff64', projectDir);
     try {
       const baseIR = parseEprj3Directory(baseSnap.dir);
       const targetIR = parseEprj3Directory(targetSnap.dir);

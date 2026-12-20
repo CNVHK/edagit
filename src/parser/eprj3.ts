@@ -25,6 +25,58 @@ interface DeviceLibraryMeta {
   lcscPart?: string;
 }
 
+interface SymbolPinDef {
+  num: string;
+  x: number;
+  y: number;
+}
+
+interface SchPageConnectivity {
+  relPath: string;
+  sheet: string;
+  sectionIndex: number;
+  maxTicket: number;
+  pins: Array<{ pinId: string; x: number; y: number }>;
+  flags: Array<{ netName: string; x: number; y: number }>;
+  wires: Array<{ x1: number; y1: number; x2: number; y2: number; netName?: string }>;
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function transformSchPin(
+  pin: SymbolPinDef,
+  cx: number,
+  cy: number,
+  rotDeg: number,
+  mirror: boolean,
+): { x: number; y: number } {
+  const lx = mirror ? -pin.x : pin.x;
+  const ly = pin.y;
+  const rad = (rotDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: cx + lx * cos - ly * sin,
+    y: cy + lx * sin + ly * cos,
+  };
+}
+
 function walkDir(dir: string, baseDir: string, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -321,6 +373,8 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
   };
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
   const deviceLib = new Map<string, DeviceLibraryMeta>();
+  const symbolLib = new Map<string, SymbolPinDef[]>();
+  const schPages: SchPageConnectivity[] = [];
 
   if (!fs.existsSync(absRoot)) {
     diagnostics.push({
@@ -434,6 +488,36 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         continue;
       }
 
+      if (sec.docType === 'SYMBOL' && sec.docUuid) {
+        const pinNumByParent = new Map<string, string>();
+        for (const rec of sec.activeRecords.values()) {
+          if (rec.meta.type.toUpperCase() === 'ATTR' && asString(rec.payload.key) === 'Pin Number') {
+            const parentId = asString(rec.payload.parentId);
+            const val = asString(rec.payload.value);
+            if (parentId && val) {
+              pinNumByParent.set(parentId, val);
+            }
+          }
+        }
+        const pins: SymbolPinDef[] = [];
+        for (const rec of sec.activeRecords.values()) {
+          if (rec.meta.type.toUpperCase() !== 'PIN') continue;
+          const x = asNumber(rec.payload.x);
+          const y = asNumber(rec.payload.y);
+          if (x === undefined || y === undefined) continue;
+          const num =
+            (rec.meta.id ? pinNumByParent.get(rec.meta.id) : undefined) ??
+            asString(rec.payload.num) ??
+            rec.meta.id ??
+            '';
+          if (num) pins.push({ num, x, y });
+        }
+        if (pins.length > 0) {
+          symbolLib.set(sec.docUuid, pins);
+        }
+        continue;
+      }
+
       if (sec.docType !== 'DEVICE' || !sec.docUuid) continue;
       const metaRec = sec.activeRecords.get('META');
       if (!metaRec) continue;
@@ -481,6 +565,30 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       }
 
       const compIdToDesignator = new Map<string, string>();
+      const schPageConn: SchPageConnectivity | undefined =
+        sec.docType === 'SCH_PAGE'
+          ? {
+              relPath,
+              sheet,
+              sectionIndex: sec.sectionIndex,
+              maxTicket: sec.maxTicket,
+              pins: [],
+              flags: [],
+              wires: [],
+            }
+          : undefined;
+      const wireGroupNetName = new Map<string, string>();
+      if (schPageConn) {
+        for (const rec of sec.activeRecords.values()) {
+          if (rec.meta.type.toUpperCase() === 'ATTR' && asString(rec.payload.key) === 'NET') {
+            const parentId = asString(rec.payload.parentId);
+            const val = asString(rec.payload.value);
+            if (parentId && val) {
+              wireGroupNetName.set(parentId, val);
+            }
+          }
+        }
+      }
 
       // 2a. Components
       for (const record of sec.activeRecords.values()) {
@@ -504,6 +612,21 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
 
         const directDesignator = asString(p.designator);
         if (isNonBomSymbol(record, attrValues, Boolean(directDesignator))) {
+          if (schPageConn) {
+            const symUuid = attrValues.get('Symbol');
+            const symPins = symUuid ? symbolLib.get(symUuid) : undefined;
+            const flagName = attrValues.get('Name') ?? asString(p.name);
+            const cx = asNumber(p.x);
+            const cy = asNumber(p.y);
+            if (symPins && symPins.length > 0 && flagName && cx !== undefined && cy !== undefined) {
+              const rot = asNumber(p.rotation) ?? asNumber(p.angle) ?? 0;
+              const mirror = Boolean(p.mirror) || Boolean(p.mirrorX);
+              for (const pin of symPins) {
+                const pt = transformSchPin(pin, cx, cy, rot, mirror);
+                schPageConn.flags.push({ netName: flagName, x: pt.x, y: pt.y });
+              }
+            }
+          }
           continue;
         }
 
@@ -514,6 +637,21 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           recordId;
 
         compIdToDesignator.set(recordId, designator);
+
+        if (schPageConn) {
+          const symUuid = attrValues.get('Symbol');
+          const symPins = symUuid ? symbolLib.get(symUuid) : undefined;
+          const cx = asNumber(p.x);
+          const cy = asNumber(p.y);
+          if (symPins && symPins.length > 0 && cx !== undefined && cy !== undefined) {
+            const rot = asNumber(p.rotation) ?? asNumber(p.angle) ?? 0;
+            const mirror = Boolean(p.mirror) || Boolean(p.mirrorX);
+            for (const pin of symPins) {
+              const pt = transformSchPin(pin, cx, cy, rot, mirror);
+              schPageConn.pins.push({ pinId: `${designator}.${pin.num}`, x: pt.x, y: pt.y });
+            }
+          }
+        }
 
         // Inherit metadata from embedded DEVICE library if present
         const attrsObj =
@@ -646,15 +784,25 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           const x2 = asNumber(p.endX) ?? asNumber(p.x2);
           const y2 = asNumber(p.endY) ?? asNumber(p.y2);
           if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
+            const lineGroup = asString(p.lineGroup);
             schematic.wires.set(recordId, {
               recordId,
               x1,
               y1,
               x2,
               y2,
-              lineGroup: asString(p.lineGroup),
+              lineGroup,
               filePath: relPath,
             });
+            if (schPageConn) {
+              schPageConn.wires.push({
+                x1,
+                y1,
+                x2,
+                y2,
+                netName: lineGroup ? wireGroupNetName.get(lineGroup) : undefined,
+              });
+            }
           }
         } else if (sec.docType === 'PCB' && recordType === 'POLY') {
           const polyType = (asString(p.polyType) ?? '').toUpperCase();
@@ -833,6 +981,212 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           sheet: existing?.sheet ?? sheet,
           filePath: existing?.filePath ?? relPath,
           ticket: existing?.ticket ?? sec.maxTicket,
+        });
+      }
+
+      if (schPageConn) {
+        schPages.push(schPageConn);
+      }
+    }
+  }
+
+  // Pass 2.5: Infer schematic net topology from SYMBOL pins + SCH_PAGE wires & power flags
+  const TOL = 0.5;
+  for (const page of schPages) {
+    if (page.wires.length === 0 && page.flags.length === 0) continue;
+
+    // Cluster points within tolerance TOL
+    const nodes: Array<{ x: number; y: number }> = [];
+    const getNode = (x: number, y: number): number => {
+      for (let i = 0; i < nodes.length; i++) {
+        if (Math.hypot(nodes[i]!.x - x, nodes[i]!.y - y) <= TOL) return i;
+      }
+      nodes.push({ x, y });
+      return nodes.length - 1;
+    };
+
+    const pinEntries = page.pins.map((p) => ({ pinId: p.pinId, node: getNode(p.x, p.y), x: p.x, y: p.y }));
+    const flagEntries = page.flags.map((f) => ({ netName: f.netName, node: getNode(f.x, f.y), x: f.x, y: f.y }));
+    const wireEntries = page.wires.map((w) => ({
+      n1: getNode(w.x1, w.y1),
+      n2: getNode(w.x2, w.y2),
+      x1: w.x1,
+      y1: w.y1,
+      x2: w.x2,
+      y2: w.y2,
+      netName: w.netName,
+    }));
+
+    const parent = nodes.map((_, i) => i);
+    const find = (a: number): number => {
+      let r = a;
+      while (parent[r] !== r) r = parent[r]!;
+      let curr = a;
+      while (parent[curr] !== r) {
+        const next = parent[curr]!;
+        parent[curr] = r;
+        curr = next;
+      }
+      return r;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[ra] = rb;
+    };
+
+    // Union wire endpoints
+    for (const w of wireEntries) {
+      union(w.n1, w.n2);
+    }
+
+    // Handle T-junctions: if any node lies on any wire segment within TOL, union them
+    for (let ni = 0; ni < nodes.length; ni++) {
+      const pt = nodes[ni]!;
+      for (const w of wireEntries) {
+        if (ni === w.n1 || ni === w.n2) continue;
+        const minX = Math.min(w.x1, w.x2) - TOL;
+        const maxX = Math.max(w.x1, w.x2) + TOL;
+        const minY = Math.min(w.y1, w.y2) - TOL;
+        const maxY = Math.max(w.y1, w.y2) + TOL;
+        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) continue;
+        if (pointToSegmentDist(pt.x, pt.y, w.x1, w.y1, w.x2, w.y2) <= TOL) {
+          union(ni, w.n1);
+        }
+      }
+    }
+
+    // Union power/net-flag points sharing the same netName
+    const flagNodeByName = new Map<string, number>();
+    for (const f of flagEntries) {
+      const prev = flagNodeByName.get(f.netName);
+      if (prev !== undefined) union(prev, f.node);
+      else flagNodeByName.set(f.netName, f.node);
+    }
+
+    // Union wire segments sharing the same non-empty NET label
+    const wireNodeByName = new Map<string, number>();
+    for (const w of wireEntries) {
+      if (!w.netName) continue;
+      const prev = wireNodeByName.get(w.netName);
+      if (prev !== undefined) union(prev, w.n1);
+      else wireNodeByName.set(w.netName, w.n1);
+    }
+
+    // Group pins & explicit net names by root
+    const groups = new Map<number, { pins: Set<string>; names: Set<string> }>();
+    const ensureGroup = (root: number) => {
+      let g = groups.get(root);
+      if (!g) {
+        g = { pins: new Set(), names: new Set() };
+        groups.set(root, g);
+      }
+      return g;
+    };
+    for (const p of pinEntries) ensureGroup(find(p.node)).pins.add(p.pinId);
+    for (const f of flagEntries) ensureGroup(find(f.node)).names.add(f.netName);
+    for (const w of wireEntries) {
+      if (w.netName) ensureGroup(find(w.n1)).names.add(w.netName);
+    }
+
+    // Build pin -> existing net names map to avoid duplicating already-synced PCB nets
+    const existingPinToNets = new Map<string, Set<string>>();
+    for (const [netName, netEnt] of nets.entries()) {
+      for (const pin of netEnt.pins) {
+        const s = existingPinToNets.get(pin) ?? new Set<string>();
+        s.add(netName);
+        existingPinToNets.set(pin, s);
+      }
+    }
+
+    // Track pin overlap per group against existing auto-generated '$' nets
+    const implicitGroups: Array<{ sortedPins: string[] }> = [];
+    for (const g of groups.values()) {
+      const sortedPins = [...g.pins].sort();
+      if (g.names.size > 0) {
+        for (const name of g.names) {
+          if (sortedPins.length === 0 && !nets.has(name)) continue;
+          const existing = nets.get(name);
+          const mergedPins = existing
+            ? [...new Set([...existing.pins, ...sortedPins])].sort()
+            : sortedPins;
+          nets.set(name, {
+            recordId: existing?.recordId ?? `["NET",${JSON.stringify(name)}]`,
+            sectionIndex: existing?.sectionIndex ?? page.sectionIndex,
+            name,
+            pins: mergedPins,
+            module: existing?.module,
+            sheet: existing?.sheet ?? page.sheet,
+            filePath: existing?.filePath ?? page.relPath,
+            ticket: existing?.ticket ?? page.maxTicket,
+          });
+        }
+      } else if (sortedPins.length >= 2) {
+        implicitGroups.push({ sortedPins });
+      }
+    }
+
+    // Check which existing '$' nets are referenced by multiple implicit groups (conflict guard)
+    const dollarNetGroupCount = new Map<string, number>();
+    for (const { sortedPins } of implicitGroups) {
+      const touched = new Set<string>();
+      for (const pin of sortedPins) {
+        for (const en of existingPinToNets.get(pin) ?? []) {
+          if (en.startsWith('$')) touched.add(en);
+        }
+      }
+      for (const en of touched) {
+        dollarNetGroupCount.set(en, (dollarNetGroupCount.get(en) ?? 0) + 1);
+      }
+    }
+
+    for (const { sortedPins } of implicitGroups) {
+      const overlap = new Map<string, number>();
+      for (const pin of sortedPins) {
+        for (const en of existingPinToNets.get(pin) ?? []) {
+          overlap.set(en, (overlap.get(en) ?? 0) + 1);
+        }
+      }
+
+      let matchedNet: string | undefined;
+      let bestCount = 0;
+      for (const [en, cnt] of overlap.entries()) {
+        if (cnt >= 2 && cnt > bestCount) {
+          matchedNet = en;
+          bestCount = cnt;
+        }
+      }
+      if (!matchedNet) {
+        for (const [en, cnt] of overlap.entries()) {
+          if (en.startsWith('$') && cnt >= 1 && dollarNetGroupCount.get(en) === 1) {
+            matchedNet = en;
+            break;
+          }
+        }
+      }
+
+      if (matchedNet) {
+        const existing = nets.get(matchedNet)!;
+        const mergedPins = [...new Set([...existing.pins, ...sortedPins])].sort();
+        nets.set(matchedNet, { ...existing, pins: mergedPins });
+      } else {
+        const label =
+          sortedPins.length > 3
+            ? `SCH_NET(${sortedPins.slice(0, 3).join(',')},+${sortedPins.length - 3})`
+            : `SCH_NET(${sortedPins.join(',')})`;
+        const existing = nets.get(label);
+        const mergedPins = existing
+          ? [...new Set([...existing.pins, ...sortedPins])].sort()
+          : sortedPins;
+        nets.set(label, {
+          recordId: existing?.recordId ?? `["NET",${JSON.stringify(label)}]`,
+          sectionIndex: existing?.sectionIndex ?? page.sectionIndex,
+          name: label,
+          pins: mergedPins,
+          module: existing?.module,
+          sheet: existing?.sheet ?? page.sheet,
+          filePath: existing?.filePath ?? page.relPath,
+          ticket: existing?.ticket ?? page.maxTicket,
         });
       }
     }
