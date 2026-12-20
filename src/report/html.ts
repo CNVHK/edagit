@@ -220,7 +220,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       return `<g class="layer-outline">
         <polygon points="${pts}" class="board-substrate" />
         <polygon points="${pts}" fill="none" stroke="${
-          o.status === 'added' ? '#16a34a' : o.status === 'removed' ? '#dc2626' : '#d946ef'
+          o.status === 'added' ? '#16a34a' : o.status === 'removed' ? '#dc2626' : '#c026d3'
         }" stroke-width="${Math.max(4, span * 0.0028)}" />
         <text x="${(o.ent.bbox.minX + 12).toFixed(1)}" y="${(flipY(o.ent.bbox.maxY) - 18).toFixed(1)}" class="dim-label" font-size="${Math.max(24, span * 0.015).toFixed(1)}">BOARD OUTLINE · ${dimLabel}</text>
       </g>`;
@@ -242,7 +242,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     }
   }
 
-  // 2. Copper Tracks Layer (true EasyEDA Pro layer colors + separate .layer-diff halo + Cross-Probe data-net)
+  // 2. Copper Tracks Layer (true EasyEDA Pro crisp layer colors + Cross-Probe data-net)
   const trackSvg = allTracks
     .map((t) => {
       const layerCls = t.ent.layerId === 2 ? 'copper-bot' : 'copper-top';
@@ -253,13 +253,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       const w = Math.max(6, t.ent.width);
       const netAttr = t.ent.netName ? ` data-net="${escapeHtml(t.ent.netName)}"` : '';
       const netCls = t.ent.netName ? ' net-geom' : '';
-      const diffHalo =
-        t.status === 'added'
-          ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-added-stroke${netCls}"${netAttr} stroke-width="${w + 10}" stroke-linecap="round" opacity="0.45" />`
-          : t.status === 'removed'
-            ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-removed-stroke${netCls}"${netAttr} stroke-width="${w + 8}" stroke-linecap="round" opacity="0.7" />`
-            : '';
-      return `${diffHalo}<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
     })
     .join('\n');
 
@@ -453,8 +447,8 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
 
   const svg = `<svg id="pcb-svg" viewBox="${minX.toFixed(1)} ${minY.toFixed(1)} ${width.toFixed(1)} ${height.toFixed(1)}" class="cad-svg">
     <defs>
-      <pattern id="cadGrid" width="100" height="100" patternUnits="userSpaceOnUse">
-        <path d="M 100 0 L 0 0 0 100" fill="none" class="grid-line" stroke-width="1.5" />
+      <pattern id="cadGrid" width="60" height="60" patternUnits="userSpaceOnUse">
+        <circle cx="0" cy="0" r="2.2" class="grid-dot" fill="#2c3038" />
       </pattern>
       <pattern id="keepoutHatch" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
         <line x1="0" y1="0" x2="0" y2="24" stroke="#dc2626" stroke-width="4" stroke-opacity="0.35" />
@@ -669,16 +663,20 @@ export function renderHtmlDiffReport(
     :root {
       --eda-blue: #1677ff;
       --eda-blue-soft: rgba(22, 119, 255, 0.14);
-      --bg: #0d1117;
-      --bg-subtle: #161b22;
-      --border: #30363d;
-      --text: #e6edf3;
-      --text-muted: #8b949e;
+      --bg: #1e1e1e;
+      --bg-subtle: #252526;
+      --border: #3c3c3c;
+      --text: #e4e4e7;
+      --text-muted: #9ca3af;
       --green: #3fb950;
       --red: #f85149;
       --amber: #d29922;
     }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #424245 transparent; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #424245; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #5a5a5f; }
     html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
     .app { display: flex; flex-direction: column; height: 100vh; }
 
@@ -696,25 +694,26 @@ export function renderHtmlDiffReport(
     @media (max-width: 1024px) { .workspace { grid-template-columns: 1fr; overflow-y: auto; } }
 
     /* Left: Real PCB CAD Viewport */
-    .viewport-col { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; background: #0b0f17; }
+    .viewport-col { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; background: #1e1e1e; }
     .cad-toolbar { height: 38px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; }
     .tool-group { display: flex; align-items: center; gap: 6px; }
-    .btn { background: #21262d; border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; line-height: 1.2; }
-    .btn:hover { border-color: var(--eda-blue); color: #58a6ff; }
+    .btn { background: #2d2d30; border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 3px; font-size: 12px; cursor: pointer; line-height: 1.2; }
+    .btn:hover { border-color: var(--eda-blue); color: #60a5fa; }
     .btn.active { background: var(--eda-blue); border-color: var(--eda-blue); color: #fff; }
     .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
     .cad-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; background: #f8fafc; }
     .cad-stage:active { cursor: grabbing; }
     .cad-stage.dark-pcb { background: #000000; }
     .cad-svg { width: 100%; height: 100%; display: block; }
-    .cad-hint { position: absolute; left: 12px; bottom: 10px; background: rgba(22,27,34,0.88); border: 1px solid var(--border); padding: 3px 8px; border-radius: 4px; font-size: 11px; color: var(--text-muted); pointer-events: none; }
+    .cad-hint { position: absolute; left: 12px; bottom: 10px; background: rgba(37,37,38,0.9); border: 1px solid var(--border); padding: 3px 8px; border-radius: 3px; font-size: 11px; color: var(--text-muted); pointer-events: none; }
 
     /* SVG Real PCB Styling — Light Engineering Sheet Default */
     .grid-line { stroke: #e5ebf3; }
+    .grid-dot { fill: #cbd5e1; }
     .board-substrate { fill: rgba(22, 119, 255, 0.04); }
     .dim-label { fill: #59636e; font-family: ui-monospace, Consolas, monospace; }
     .fp-silk { stroke: #334155; }
-    .fp-assembly { stroke: #94a3b8; stroke-dasharray: 6,4; }
+    .fp-assembly { stroke: #666666; }
     .pad-top { fill: #dc2626; fill-opacity: 0.85; stroke: #991b1b; stroke-width: 1; }
     .pad-bot { fill: #1677ff; fill-opacity: 0.85; stroke: #1d4ed8; stroke-width: 1; }
     .pad-multi { fill: #64748b; stroke: #334155; stroke-width: 1.5; }
@@ -724,9 +723,9 @@ export function renderHtmlDiffReport(
     .pour-bot { fill: #1677ff; fill-opacity: 0.12; stroke: #1677ff; stroke-width: 3; stroke-opacity: 0.6; }
     .keepout-poly { fill: url(#keepoutHatch); stroke: #dc2626; stroke-width: 4; stroke-dasharray: 10,6; }
     .cutout-poly { fill: #ffffff; stroke: #854d0e; stroke-width: 5; }
-    .dark-pcb .cutout-poly { fill: #141923; stroke: #eab308; }
+    .dark-pcb .cutout-poly { fill: #000000; stroke: #c026d3; }
     .silk-text { fill: #334155; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
-    .dark-pcb .silk-text { fill: #f1f5f9; }
+    .dark-pcb .silk-text { fill: #facc15; }
     .silk-text-added { fill: #15803d; font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
     .silk-text-removed { fill: #b91c1c; font-family: ui-monospace, Consolas, monospace; text-decoration: line-through; }
     .drill-hole { fill: #ffffff; stroke: #334155; stroke-width: 1; }
@@ -738,7 +737,7 @@ export function renderHtmlDiffReport(
     .comp-designator.status-added { fill: #15803d; }
     .comp-designator.status-removed { fill: #b91c1c; }
     .comp-designator.status-modified { fill: #b45309; }
-    /* Native EDA Cross-Probe Highlight & Dim (no bounding boxes) */
+    /* Native EasyEDA Pro Cross-Probe Highlight & Dim (crisp, plain, no glow, no boxes) */
     .has-highlight .pcb-comp,
     .has-highlight .sch-comp,
     .has-highlight .layer-tracks line,
@@ -746,17 +745,40 @@ export function renderHtmlDiffReport(
     .has-highlight .layer-pours polygon,
     .has-highlight .layer-silk text,
     .has-highlight .layer-pads > g {
-      opacity: 0.2;
-      transition: opacity 0.12s ease;
+      opacity: 0.5;
+      transition: opacity 0.1s ease;
     }
     .has-highlight .pcb-comp.focused,
     .has-highlight .sch-comp.focused,
     .has-highlight .net-geom.focused {
       opacity: 1 !important;
-      filter: drop-shadow(0 0 8px #38bdf8) brightness(1.35);
     }
-    .has-highlight line.net-geom.focused {
-      stroke-width: 16;
+    .has-highlight line.net-geom.focused.copper-top {
+      stroke: #ff9aa2 !important;
+      opacity: 1 !important;
+    }
+    .has-highlight line.net-geom.focused.copper-bot {
+      stroke: #80c4ff !important;
+      opacity: 1 !important;
+    }
+    .has-highlight .via-item.focused .pad-multi,
+    .has-highlight .net-geom.focused .pad-top,
+    .has-highlight .net-geom.focused .pad-bot,
+    .has-highlight .net-geom.focused .pad-multi {
+      fill: #ffffff !important;
+      stroke: #ffffff !important;
+    }
+    .has-highlight .pcb-comp.focused .pad-top,
+    .has-highlight .pcb-comp.focused .pad-bot,
+    .has-highlight .pcb-comp.focused .pad-multi {
+      fill: #ff9aa2 !important;
+      stroke: #ffffff !important;
+    }
+    .has-highlight .pcb-comp.focused .fp-silk {
+      stroke: #ffffff !important;
+    }
+    .has-highlight .pcb-comp.focused .comp-designator {
+      fill: #ffffff !important;
     }
     tbody tr.selected {
       background: rgba(22, 119, 255, 0.22);
@@ -765,22 +787,23 @@ export function renderHtmlDiffReport(
 
     /* Dark PCB Mode Override — EasyEDA Pro Default Layer Colors */
     .dark-pcb .grid-line { stroke: #181c24; }
-    .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.02); }
-    .dark-pcb .dim-label { fill: #d946ef; }
-    .dark-pcb .fp-silk { stroke: #f5e042; }
-    .dark-pcb .fp-assembly { stroke: #64748b; }
-    .dark-pcb .pad-top { fill: #ff2a2a; fill-opacity: 0.92; stroke: #ff2a2a; }
-    .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.92; stroke: #2979ff; }
+    .dark-pcb .grid-dot { fill: #2c3038; }
+    .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.015); }
+    .dark-pcb .dim-label { fill: #c026d3; }
+    .dark-pcb .fp-silk { stroke: #facc15; }
+    .dark-pcb .fp-assembly { stroke: #666666; }
+    .dark-pcb .pad-top { fill: #ff1a1a; fill-opacity: 0.95; stroke: #ff1a1a; }
+    .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.95; stroke: #2979ff; }
     .dark-pcb .pad-multi { fill: #b8c0cc; stroke: #8f98a6; stroke-width: 1; }
-    .dark-pcb .copper-top { stroke: #ff2a2a; opacity: 0.95; }
-    .dark-pcb .copper-bot { stroke: #2979ff; opacity: 0.95; }
-    .dark-pcb .pour-top { fill: #ff2a2a; fill-opacity: 0.18; stroke: #ff2a2a; stroke-width: 2; stroke-opacity: 0.7; }
-    .dark-pcb .pour-bot { fill: #2979ff; fill-opacity: 0.18; stroke: #2979ff; stroke-width: 2; stroke-opacity: 0.7; }
-    .dark-pcb .cutout-poly { fill: #000000; stroke: #d946ef; }
+    .dark-pcb .copper-top { stroke: #ff1a1a; opacity: 1; }
+    .dark-pcb .copper-bot { stroke: #2979ff; opacity: 1; }
+    .dark-pcb .pour-top { fill: #ff1a1a; fill-opacity: 0.65; stroke: #ff1a1a; stroke-width: 1.5; stroke-opacity: 0.85; }
+    .dark-pcb .pour-bot { fill: #2979ff; fill-opacity: 0.65; stroke: #2979ff; stroke-width: 1.5; stroke-opacity: 0.85; }
+    .dark-pcb .cutout-poly { fill: #000000; stroke: #c026d3; }
     .dark-pcb .drill-hole { fill: #000000; stroke: #b8c0cc; stroke-width: 1; }
-    .dark-pcb .silk-text { fill: #f5e042; }
+    .dark-pcb .silk-text { fill: #facc15; }
     .dark-pcb .silk-text-bot { fill: #38d9a9; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
-    .dark-pcb .comp-designator { fill: #f5e042; }
+    .dark-pcb .comp-designator { fill: #facc15; }
     .dark-pcb .comp-designator.status-added { fill: #4ade80; }
     .dark-pcb .comp-designator.status-removed { fill: #f87171; }
     .dark-pcb .comp-designator.status-modified { fill: #fbbf24; }
@@ -793,13 +816,13 @@ export function renderHtmlDiffReport(
 
     /* Right: Structured Review Sidebar */
     .sidebar { overflow-y: auto; padding: 14px; background: var(--bg); }
-    .panel { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 14px; background: #161b22; }
-    .panel-hd { background: #1c2128; border-bottom: 1px solid var(--border); padding: 8px 12px; font-weight: 600; font-size: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
+    .panel { border: 1px solid var(--border); border-radius: 3px; margin-bottom: 14px; background: #252526; }
+    .panel-hd { background: #2d2d30; border-bottom: 1px solid var(--border); padding: 8px 12px; font-weight: 600; font-size: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
     .panel-bd { padding: 0; }
     .empty { padding: 12px; color: var(--text-muted); font-size: 12px; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th { text-align: left; padding: 6px 10px; background: #161b22; border-bottom: 1px solid var(--border); color: var(--text-muted); font-weight: 600; }
-    td { padding: 7px 10px; border-bottom: 1px solid #21262d; vertical-align: top; color: var(--text); }
+    th { text-align: left; padding: 6px 10px; background: #252526; border-bottom: 1px solid var(--border); color: var(--text-muted); font-weight: 600; }
+    td { padding: 7px 10px; border-bottom: 1px solid #323234; vertical-align: top; color: var(--text); }
     tr:last-child td { border-bottom: none; }
     tbody tr:hover { background: var(--eda-blue-soft); cursor: pointer; }
     .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -813,8 +836,8 @@ export function renderHtmlDiffReport(
     .v-list { margin: 0; padding: 10px 12px 10px 26px; font-size: 12px; }
     .v-error { color: #ff7b72; margin-bottom: 4px; }
     .v-warning { color: #e3b341; margin-bottom: 4px; }
-    .rollback-box { border-top: 1px solid var(--border); padding: 8px 12px; background: #0d1117; }
-    .rollback-box pre { margin: 4px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #58a6ff; white-space: pre-wrap; }
+    .rollback-box { border-top: 1px solid var(--border); padding: 8px 12px; background: #1e1e1e; }
+    .rollback-box pre { margin: 4px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #60a5fa; white-space: pre-wrap; }
   </style>
 </head>
 <body>

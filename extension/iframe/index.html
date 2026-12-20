@@ -9,17 +9,21 @@
       --eda-blue: #1677ff;
       --eda-blue-hover: #3b8bff;
       --eda-blue-soft: rgba(22, 119, 255, 0.16);
-      --bg: #0d1117;
-      --bg-panel: #161b22;
-      --bg-elev: #1c2128;
-      --border: #30363d;
-      --text: #e6edf3;
-      --text-muted: #8b949e;
+      --bg: #1e1e1e;
+      --bg-panel: #252526;
+      --bg-elev: #2d2d30;
+      --border: #3c3c3c;
+      --text: #e4e4e7;
+      --text-muted: #9ca3af;
       --green: #3fb950;
       --red: #f85149;
       --amber: #e3b341;
     }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #424245 transparent; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #424245; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #5a5a5f; }
     html, body { margin: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; overflow: hidden; }
     .app { display: flex; flex-direction: column; height: 100vh; }
 
@@ -32,14 +36,14 @@
     .brand-badge { background: var(--eda-blue); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 3px; font-weight: 700; }
     .top-actions { display: flex; align-items: center; gap: 8px; padding: 0 14px; }
 
-    .btn { background: #21262d; border: 1px solid var(--border); color: var(--text); padding: 5px 11px; border-radius: 5px; font-size: 12px; cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
-    .btn:hover:not(:disabled) { border-color: var(--eda-blue); color: #58a6ff; }
+    .btn { background: #2d2d30; border: 1px solid var(--border); color: var(--text); padding: 5px 11px; border-radius: 3px; font-size: 12px; cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
+    .btn:hover:not(:disabled) { border-color: var(--eda-blue); color: #60a5fa; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: var(--eda-blue); border-color: var(--eda-blue); color: #fff; }
     .btn-primary:hover:not(:disabled) { background: var(--eda-blue-hover); color: #fff; }
     .btn-danger { background: rgba(248,81,73,0.14); border-color: rgba(248,81,73,0.45); color: #ff7b72; }
     .btn-danger:hover:not(:disabled) { background: rgba(248,81,73,0.24); color: #ffa198; }
-    .btn-xs { padding: 2px 7px; font-size: 11px; }
+    .btn-xs { padding: 2px 7px; font-size: 11px; border-radius: 3px; }
 
     /* Main Split: Left 330px GitHub Desktop Sidebar + Right Live PCB Canvas */
     .main { flex: 1; display: grid; grid-template-columns: 330px 1fr; min-height: 0; }
@@ -47,7 +51,7 @@
     .tab-bar { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); flex-shrink: 0; }
     .tab { padding: 10px 12px; text-align: center; font-weight: 600; font-size: 12px; color: var(--text-muted); cursor: pointer; border-bottom: 2px solid transparent; background: var(--bg-panel); border-top: none; border-left: none; border-right: none; }
     .tab.active { color: var(--text); border-bottom-color: var(--eda-blue); background: var(--bg-elev); }
-    .count-pill { background: #30363d; color: var(--text); font-size: 11px; padding: 0 6px; border-radius: 10px; margin-left: 5px; }
+    .count-pill { background: #3c3c3c; color: var(--text); font-size: 11px; padding: 0 6px; border-radius: 3px; margin-left: 5px; }
 
     .pane { display: none; flex: 1; flex-direction: column; min-height: 0; }
     .pane.active { display: flex; }
@@ -55,7 +59,7 @@
     .sec-hd { padding: 6px 12px; font-size: 11px; font-weight: 600; color: var(--text-muted); background: var(--bg); border-bottom: 1px solid var(--border); border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
     .sec-hd:first-child { border-top: none; }
 
-    .item-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; border-bottom: 1px solid #21262d; cursor: pointer; }
+    .item-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; border-bottom: 1px solid #323234; cursor: pointer; }
     .item-row:hover { background: var(--eda-blue-soft); }
     .item-row.selected { background: var(--eda-blue-soft); border-left: 2px solid var(--eda-blue); padding-left: 10px; }
     .item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -69,18 +73,18 @@
     /* Scoped Rollback Action Strip + GitHub Desktop Commit Box */
     .rollback-strip { padding: 8px 12px; background: var(--bg-elev); border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
     .commit-box { padding: 10px 12px; background: var(--bg-panel); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
-    .commit-input { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: var(--text); padding: 7px 9px; font-size: 12px; outline: none; }
+    .commit-input { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; color: var(--text); padding: 7px 9px; font-size: 12px; outline: none; }
     .commit-input:focus { border-color: var(--eda-blue); }
 
     /* History Commit Items */
-    .commit-item { padding: 9px 12px; border-bottom: 1px solid #21262d; cursor: pointer; }
+    .commit-item { padding: 9px 12px; border-bottom: 1px solid #323234; cursor: pointer; }
     .commit-item:hover { background: var(--eda-blue-soft); }
     .commit-item.active { background: var(--eda-blue-soft); border-left: 3px solid var(--eda-blue); padding-left: 9px; }
     .commit-msg { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 3px; }
     .commit-meta { font-size: 11px; color: var(--text-muted); font-family: ui-monospace, Consolas, monospace; display: flex; justify-content: space-between; }
 
     /* Right Column: Guard Banner + CAD Toolbar + Real PCB SVG */
-    .right-col { display: flex; flex-direction: column; min-height: 0; background: #0b1018; }
+    .right-col { display: flex; flex-direction: column; min-height: 0; background: #1e1e1e; }
     .guard-bar { padding: 7px 14px; border-bottom: 1px solid var(--border); background: var(--bg-elev); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; flex-shrink: 0; }
     .guard-bar.blocked { background: rgba(248,81,73,0.12); border-bottom-color: rgba(248,81,73,0.4); }
     .guard-bar.pass { background: rgba(63,185,80,0.08); }
@@ -95,10 +99,11 @@
 
     /* Real PCB SVG Layer Styling */
     .grid-line { stroke: #e5ebf3; }
+    .grid-dot { fill: #cbd5e1; }
     .board-substrate { fill: rgba(22, 119, 255, 0.04); }
     .dim-label { fill: #59636e; font-family: ui-monospace, Consolas, monospace; }
     .fp-silk { stroke: #334155; }
-    .fp-assembly { stroke: #94a3b8; stroke-dasharray: 6,4; }
+    .fp-assembly { stroke: #666666; }
     .pad-top { fill: #dc2626; fill-opacity: 0.85; stroke: #991b1b; stroke-width: 1; }
     .pad-bot { fill: #1677ff; fill-opacity: 0.85; stroke: #1d4ed8; stroke-width: 1; }
     .pad-multi { fill: #64748b; stroke: #334155; stroke-width: 1.5; }
@@ -120,7 +125,7 @@
     .comp-designator.status-added { fill: #15803d; }
     .comp-designator.status-removed { fill: #b91c1c; }
     .comp-designator.status-modified { fill: #b45309; }
-    /* Native EDA Cross-Probe Highlight & Dim (no bounding boxes) */
+    /* Native EasyEDA Pro Cross-Probe Highlight & Dim (crisp, plain, no glow, no boxes) */
     .has-highlight .pcb-comp,
     .has-highlight .sch-comp,
     .has-highlight .layer-tracks line,
@@ -128,36 +133,60 @@
     .has-highlight .layer-pours polygon,
     .has-highlight .layer-silk text,
     .has-highlight .layer-pads > g {
-      opacity: 0.2;
-      transition: opacity 0.12s ease;
+      opacity: 0.5;
+      transition: opacity 0.1s ease;
     }
     .has-highlight .pcb-comp.focused,
     .has-highlight .sch-comp.focused,
     .has-highlight .net-geom.focused {
       opacity: 1 !important;
-      filter: drop-shadow(0 0 8px #38bdf8) brightness(1.35);
     }
-    .has-highlight line.net-geom.focused {
-      stroke-width: 16;
+    .has-highlight line.net-geom.focused.copper-top {
+      stroke: #ff9aa2 !important;
+      opacity: 1 !important;
+    }
+    .has-highlight line.net-geom.focused.copper-bot {
+      stroke: #80c4ff !important;
+      opacity: 1 !important;
+    }
+    .has-highlight .via-item.focused .pad-multi,
+    .has-highlight .net-geom.focused .pad-top,
+    .has-highlight .net-geom.focused .pad-bot,
+    .has-highlight .net-geom.focused .pad-multi {
+      fill: #ffffff !important;
+      stroke: #ffffff !important;
+    }
+    .has-highlight .pcb-comp.focused .pad-top,
+    .has-highlight .pcb-comp.focused .pad-bot,
+    .has-highlight .pcb-comp.focused .pad-multi {
+      fill: #ff9aa2 !important;
+      stroke: #ffffff !important;
+    }
+    .has-highlight .pcb-comp.focused .fp-silk {
+      stroke: #ffffff !important;
+    }
+    .has-highlight .pcb-comp.focused .comp-designator {
+      fill: #ffffff !important;
     }
 
     .dark-pcb .grid-line { stroke: #181c24; }
-    .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.02); }
-    .dark-pcb .dim-label { fill: #d946ef; }
-    .dark-pcb .fp-silk { stroke: #f5e042; }
-    .dark-pcb .fp-assembly { stroke: #64748b; }
-    .dark-pcb .pad-top { fill: #ff2a2a; fill-opacity: 0.92; stroke: #ff2a2a; }
-    .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.92; stroke: #2979ff; }
+    .dark-pcb .grid-dot { fill: #2c3038; }
+    .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.015); }
+    .dark-pcb .dim-label { fill: #c026d3; }
+    .dark-pcb .fp-silk { stroke: #facc15; }
+    .dark-pcb .fp-assembly { stroke: #666666; }
+    .dark-pcb .pad-top { fill: #ff1a1a; fill-opacity: 0.95; stroke: #ff1a1a; }
+    .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.95; stroke: #2979ff; }
     .dark-pcb .pad-multi { fill: #b8c0cc; stroke: #8f98a6; stroke-width: 1; }
-    .dark-pcb .copper-top { stroke: #ff2a2a; opacity: 0.95; }
-    .dark-pcb .copper-bot { stroke: #2979ff; opacity: 0.95; }
-    .dark-pcb .pour-top { fill: #ff2a2a; fill-opacity: 0.18; stroke: #ff2a2a; stroke-width: 2; stroke-opacity: 0.7; }
-    .dark-pcb .pour-bot { fill: #2979ff; fill-opacity: 0.18; stroke: #2979ff; stroke-width: 2; stroke-opacity: 0.7; }
-    .dark-pcb .cutout-poly { fill: #000000; stroke: #d946ef; }
+    .dark-pcb .copper-top { stroke: #ff1a1a; opacity: 1; }
+    .dark-pcb .copper-bot { stroke: #2979ff; opacity: 1; }
+    .dark-pcb .pour-top { fill: #ff1a1a; fill-opacity: 0.65; stroke: #ff1a1a; stroke-width: 1.5; stroke-opacity: 0.85; }
+    .dark-pcb .pour-bot { fill: #2979ff; fill-opacity: 0.65; stroke: #2979ff; stroke-width: 1.5; stroke-opacity: 0.85; }
+    .dark-pcb .cutout-poly { fill: #000000; stroke: #c026d3; }
     .dark-pcb .drill-hole { fill: #000000; stroke: #b8c0cc; stroke-width: 1; }
-    .dark-pcb .silk-text { fill: #f5e042; }
+    .dark-pcb .silk-text { fill: #facc15; }
     .dark-pcb .silk-text-bot { fill: #38d9a9; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
-    .dark-pcb .comp-designator { fill: #f5e042; }
+    .dark-pcb .comp-designator { fill: #facc15; }
     .dark-pcb .comp-designator.status-added { fill: #4ade80; }
     .dark-pcb .comp-designator.status-removed { fill: #f87171; }
     .dark-pcb .comp-designator.status-modified { fill: #fbbf24; }
@@ -371,7 +400,7 @@
         const stage = document.getElementById('cad-stage');
         stage.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#8b949e;gap:10px;padding:20px;text-align:center;">' +
           '<div style="font-size:14px;color:#e6edf3;font-weight:600;">未检测到本地 edagit 服务</div>' +
-          '<div style="font-family:ui-monospace,Consolas,monospace;background:#161b22;border:1px solid #30363d;padding:8px 14px;border-radius:6px;color:#58a6ff;">edagit serve &lt;你的 .eprj3 工程目录&gt;</div>' +
+          '<div style="font-family:ui-monospace,Consolas,monospace;background:#252526;border:1px solid #3c3c3c;padding:8px 14px;border-radius:3px;color:#60a5fa;">edagit serve &lt;你的 .eprj3 工程目录&gt;</div>' +
           '<div style="font-size:12px;">启动后点击右上角「↻ 刷新」即可加载真实 PCB Diff 视图</div></div>';
         return;
       }
