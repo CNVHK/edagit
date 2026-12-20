@@ -220,37 +220,46 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       return `<g class="layer-outline">
         <polygon points="${pts}" class="board-substrate" />
         <polygon points="${pts}" fill="none" stroke="${
-          o.status === 'added' ? '#16a34a' : o.status === 'removed' ? '#dc2626' : '#854d0e'
+          o.status === 'added' ? '#16a34a' : o.status === 'removed' ? '#dc2626' : '#d946ef'
         }" stroke-width="${Math.max(4, span * 0.0028)}" />
         <text x="${(o.ent.bbox.minX + 12).toFixed(1)}" y="${(flipY(o.ent.bbox.maxY) - 18).toFixed(1)}" class="dim-label" font-size="${Math.max(24, span * 0.015).toFixed(1)}">BOARD OUTLINE · ${dimLabel}</text>
       </g>`;
     })
     .join('\n');
 
-  // 2. Copper Tracks Layer
+  // 2. Copper Tracks Layer (true EasyEDA Pro layer colors + separate .layer-diff halo)
   const trackSvg = allTracks
     .map((t) => {
-      const cls =
+      const layerCls = t.ent.layerId === 2 ? 'copper-bot' : 'copper-top';
+      const x1 = t.ent.x1.toFixed(2);
+      const y1 = flipY(t.ent.y1).toFixed(2);
+      const x2 = t.ent.x2.toFixed(2);
+      const y2 = flipY(t.ent.y2).toFixed(2);
+      const w = Math.max(6, t.ent.width);
+      const diffHalo =
         t.status === 'added'
-          ? 'diff-added-stroke'
+          ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-added-stroke" stroke-width="${w + 10}" stroke-linecap="round" opacity="0.45" />`
           : t.status === 'removed'
-            ? 'diff-removed-stroke'
-            : t.ent.layerId === 2
-              ? 'copper-bot'
-              : 'copper-top';
-      return `<line x1="${t.ent.x1.toFixed(2)}" y1="${flipY(t.ent.y1).toFixed(2)}" x2="${t.ent.x2.toFixed(2)}" y2="${flipY(t.ent.y2).toFixed(2)}" class="${cls}" stroke-width="${Math.max(6, t.ent.width)}" stroke-linecap="round" />`;
+            ? `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="layer-diff diff-removed-stroke" stroke-width="${w + 8}" stroke-linecap="round" opacity="0.7" />`
+            : '';
+      return `${diffHalo}<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}" stroke-width="${w}" stroke-linecap="round" />`;
     })
     .join('\n');
 
-  // 3. Vias & Standalone Pads/Holes Layer
+  // 3. Vias & Standalone Pads/Holes Layer (EasyEDA Pro multi-layer silver-gray + black drill)
   const viaSvg = allVias
     .map((v) => {
       const r = Math.max(10, v.ent.diameter / 2);
       const hr = Math.max(4, (v.ent.holeDiameter ?? v.ent.diameter * 0.5) / 2);
-      const ring =
-        v.status === 'added' ? '#16a34a' : v.status === 'removed' ? '#dc2626' : '#64748b';
+      const diffRing =
+        v.status === 'added'
+          ? `<circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${(r + 6).toFixed(2)}" fill="none" stroke="#4ade80" stroke-width="3" stroke-dasharray="6,4" class="layer-diff" />`
+          : v.status === 'removed'
+            ? `<circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${(r + 6).toFixed(2)}" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6,4" class="layer-diff" />`
+            : '';
       return `<g class="via-item">
-        <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${r.toFixed(2)}" fill="${ring}" />
+        ${diffRing}
+        <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${r.toFixed(2)}" class="pad-multi" />
         <circle cx="${v.ent.x.toFixed(2)}" cy="${flipY(v.ent.y).toFixed(2)}" r="${hr.toFixed(2)}" class="drill-hole" />
       </g>`;
     })
@@ -261,24 +270,26 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       const sx = p.ent.x.toFixed(2);
       const sy = flipY(p.ent.y).toFixed(2);
       const padClass =
-        p.status === 'added'
-          ? 'pad-diff-added'
-          : p.status === 'removed'
-            ? 'pad-diff-removed'
-            : p.ent.layerId === 12
-              ? 'pad-multi'
-              : p.ent.layerId === 2
-                ? 'pad-bot'
-                : 'pad-top';
+        p.ent.layerId === 12
+          ? 'pad-multi'
+          : p.ent.layerId === 2
+            ? 'pad-bot'
+            : 'pad-top';
       const geom =
         p.ent.shape === 'ELLIPSE'
           ? `<ellipse cx="0" cy="0" rx="${(p.ent.width / 2).toFixed(2)}" ry="${(p.ent.height / 2).toFixed(2)}" class="${padClass}" />`
           : `<rect x="${(-p.ent.width / 2).toFixed(2)}" y="${(-p.ent.height / 2).toFixed(2)}" width="${p.ent.width.toFixed(2)}" height="${p.ent.height.toFixed(2)}" rx="3" class="${padClass}" />`;
+      const diffRing =
+        p.status === 'added'
+          ? `<ellipse cx="0" cy="0" rx="${(p.ent.width / 2 + 10).toFixed(2)}" ry="${(p.ent.height / 2 + 10).toFixed(2)}" fill="none" stroke="#4ade80" stroke-width="3" stroke-dasharray="8,4" class="layer-diff" />`
+          : p.status === 'removed'
+            ? `<ellipse cx="0" cy="0" rx="${(p.ent.width / 2 + 10).toFixed(2)}" ry="${(p.ent.height / 2 + 10).toFixed(2)}" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="8,4" class="layer-diff" />`
+            : '';
       const hole =
         p.ent.holeWidth && p.ent.holeWidth > 0
           ? `<circle cx="0" cy="0" r="${(p.ent.holeWidth / 2).toFixed(2)}" class="drill-hole" />`
           : '';
-      return `<g transform="translate(${sx},${sy}) rotate(${(-p.ent.angle).toFixed(1)})">${geom}${hole}</g>`;
+      return `<g transform="translate(${sx},${sy}) rotate(${(-p.ent.angle).toFixed(1)})">${diffRing}${geom}${hole}</g>`;
     })
     .join('\n');
 
@@ -308,8 +319,14 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
   const standaloneSilkSvg = allSilks
     .map((s) => {
       if (s.ent.kind === 'text' && s.ent.text && s.ent.x !== undefined && s.ent.y !== undefined) {
-        const cls = s.status === 'added' ? 'silk-text-added' : s.status === 'removed' ? 'silk-text-removed' : 'silk-text';
-        return `<text x="${s.ent.x.toFixed(1)}" y="${flipY(s.ent.y).toFixed(1)}" font-size="${(s.ent.fontSize ?? 45).toFixed(1)}" class="${cls}">${escapeHtml(s.ent.text)}</text>`;
+        const cls = s.ent.layerId === 4 ? 'silk-text-bot' : 'silk-text';
+        const diffMark =
+          s.status === 'added'
+            ? `<text x="${s.ent.x.toFixed(1)}" y="${flipY(s.ent.y).toFixed(1)}" font-size="${(s.ent.fontSize ?? 45).toFixed(1)}" fill="none" stroke="#4ade80" stroke-width="2" class="layer-diff">${escapeHtml(s.ent.text)}</text>`
+            : s.status === 'removed'
+              ? `<text x="${s.ent.x.toFixed(1)}" y="${flipY(s.ent.y).toFixed(1)}" font-size="${(s.ent.fontSize ?? 45).toFixed(1)}" class="silk-text-removed layer-diff">${escapeHtml(s.ent.text)}</text>`
+              : '';
+        return `${diffMark}<text x="${s.ent.x.toFixed(1)}" y="${flipY(s.ent.y).toFixed(1)}" font-size="${(s.ent.fontSize ?? 45).toFixed(1)}" class="${cls}">${escapeHtml(s.ent.text)}</text>`;
       }
       if (s.ent.points && s.ent.points.length >= 2) {
         const pts = s.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
@@ -566,7 +583,7 @@ export function renderHtmlDiffReport(
     .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
     .cad-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; background: #f8fafc; }
     .cad-stage:active { cursor: grabbing; }
-    .cad-stage.dark-pcb { background: #0b1018; }
+    .cad-stage.dark-pcb { background: #000000; }
     .cad-svg { width: 100%; height: 100%; display: block; }
     .cad-hint { position: absolute; left: 12px; bottom: 10px; background: rgba(22,27,34,0.88); border: 1px solid var(--border); padding: 3px 8px; border-radius: 4px; font-size: 11px; color: var(--text-muted); pointer-events: none; }
 
@@ -605,14 +622,24 @@ export function renderHtmlDiffReport(
     .diff-box.diff-modified { fill: #d97706; stroke: #d97706; }
     .pcb-comp.focused .diff-box, .pcb-comp.focused .fp-silk { stroke: #1677ff !important; stroke-width: 8 !important; }
 
-    /* Dark PCB Mode Override */
-    .dark-pcb .grid-line { stroke: #1e2636; }
-    .dark-pcb .board-substrate { fill: rgba(16, 85, 55, 0.35); }
-    .dark-pcb .dim-label { fill: #94a3b8; }
-    .dark-pcb .fp-silk { stroke: #f1f5f9; }
+    /* Dark PCB Mode Override — EasyEDA Pro Default Layer Colors */
+    .dark-pcb .grid-line { stroke: #181c24; }
+    .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.02); }
+    .dark-pcb .dim-label { fill: #d946ef; }
+    .dark-pcb .fp-silk { stroke: #f5e042; }
     .dark-pcb .fp-assembly { stroke: #64748b; }
-    .dark-pcb .drill-hole { fill: #141923; stroke: #94a3b8; }
-    .dark-pcb .comp-designator { fill: #f8fafc; }
+    .dark-pcb .pad-top { fill: #ff2a2a; fill-opacity: 0.92; stroke: #ff2a2a; }
+    .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.92; stroke: #2979ff; }
+    .dark-pcb .pad-multi { fill: #b8c0cc; stroke: #8f98a6; stroke-width: 1; }
+    .dark-pcb .copper-top { stroke: #ff2a2a; opacity: 0.95; }
+    .dark-pcb .copper-bot { stroke: #2979ff; opacity: 0.95; }
+    .dark-pcb .pour-top { fill: #ff2a2a; fill-opacity: 0.18; stroke: #ff2a2a; stroke-width: 2; stroke-opacity: 0.7; }
+    .dark-pcb .pour-bot { fill: #2979ff; fill-opacity: 0.18; stroke: #2979ff; stroke-width: 2; stroke-opacity: 0.7; }
+    .dark-pcb .cutout-poly { fill: #000000; stroke: #d946ef; }
+    .dark-pcb .drill-hole { fill: #000000; stroke: #b8c0cc; stroke-width: 1; }
+    .dark-pcb .silk-text { fill: #f5e042; }
+    .dark-pcb .silk-text-bot { fill: #38d9a9; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+    .dark-pcb .comp-designator { fill: #f5e042; }
     .dark-pcb .comp-designator.status-added { fill: #4ade80; }
     .dark-pcb .comp-designator.status-removed { fill: #f87171; }
     .dark-pcb .comp-designator.status-modified { fill: #fbbf24; }
