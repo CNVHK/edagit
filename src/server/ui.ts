@@ -220,6 +220,8 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
         <div class="guard-bar" id="guard-bar">正在加载工程状态...</div>
         <div class="cad-toolbar">
           <div class="tool-group">
+            <button class="btn btn-xs active" id="btn-view-pcb" onclick="switchCadView('pcb')">PCB 视图</button>
+            <button class="btn btn-xs" id="btn-view-sch" onclick="switchCadView('sch')">原理图视图</button>
             <button class="btn btn-xs" onclick="resetView()">适应画布</button>
             <button class="btn btn-xs" onclick="zoomBy(0.8)">放大 +</button>
             <button class="btn btn-xs" onclick="zoomBy(1.25)">缩小 -</button>
@@ -251,6 +253,8 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     let selectedNets = new Set();
     let activeTab = 'changes';
     let diffReqSeq = 0;
+    let activeCadView = 'pcb';
+    let cachedViews = { pcb: null, sch: null };
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -387,10 +391,13 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
         return;
       }
 
-      // Render Real PCB SVG
+      // Cache both PCB and Schematic views and render the active one
+      cachedViews.pcb = { svg: data.svg, viewBox: data.viewBox };
+      cachedViews.sch = data.schSvg ? { svg: data.schSvg, viewBox: data.schViewBox } : null;
+      const chosen = activeCadView === 'sch' && cachedViews.sch ? cachedViews.sch : cachedViews.pcb;
       const stage = document.getElementById('cad-stage');
-      stage.innerHTML = data.svg;
-      initVB = data.viewBox;
+      stage.innerHTML = chosen.svg;
+      initVB = chosen.viewBox;
       vb = { ...initVB };
 
       // Render Guard Bar
@@ -441,6 +448,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
           '<span class="badge b-' + n.kind + '">' + n.kind[0].toUpperCase() + '</span>' +
           '<div><div class="item-title">' + escapeHtmlClient(n.name) + '</div><div class="item-sub">' + escapeHtmlClient(delta.trim() || 'changed') + '</div></div>' +
           '</div>' +
+          (isWorktree ? '<button class="btn btn-xs" onclick="event.stopPropagation();quickRollbackNet(\\'' + n.name + '\\')">回滚</button>' : '') +
           '</div>';
       }
 
@@ -466,6 +474,21 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       const data = await res.json();
       if (data.ok) {
         showToast('已局部回滚 ' + des + '（嘉立创EDA将自动热刷新）');
+        await refreshAll();
+      } else {
+        showToast('回滚失败: ' + data.error);
+      }
+    }
+
+    async function quickRollbackNet(netName) {
+      const res = await fetch(API_BASE + '/api/rollback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base: currentBase, nets: [netName] }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast('已按网络回滚 ' + netName + '（含 PCB 走线/过孔/铺铜/泪滴）');
         await refreshAll();
       } else {
         showToast('回滚失败: ' + data.error);
@@ -543,10 +566,21 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       await loadDiff(currentBase, currentTarget);
     }
 
-    // CAD Zoom / Pan / Layer Controls
+    // CAD Zoom / Pan / Layer / View Controls
     function applyVB() {
-      const svg = document.getElementById('pcb-svg');
+      const svg = stageEl.querySelector('svg');
       if (svg) svg.setAttribute('viewBox', vb.minX + ' ' + vb.minY + ' ' + vb.width + ' ' + vb.height);
+    }
+    function switchCadView(name) {
+      const entry = cachedViews[name];
+      if (!entry) return;
+      activeCadView = name;
+      document.getElementById('btn-view-pcb').classList.toggle('active', name === 'pcb');
+      document.getElementById('btn-view-sch').classList.toggle('active', name === 'sch');
+      stageEl.innerHTML = entry.svg;
+      initVB = entry.viewBox;
+      vb = { ...initVB };
+      applyVB();
     }
     function resetView() { vb = { ...initVB }; applyVB(); }
     function zoomBy(factor, rx = 0.5, ry = 0.5) {

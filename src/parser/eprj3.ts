@@ -12,6 +12,7 @@ import type {
   PcbGeometry,
   PcbOutlineEntity,
   PcbPolygonRegionEntity,
+  SchematicGeometry,
   V3LogRecord,
 } from '../types.js';
 import { parseV3Log } from './v3log.js';
@@ -245,6 +246,7 @@ function parseBoardOutline(
 
 function parsePolygonRegion(
   recordId: string,
+  sectionIndex: number,
   category: PcbPolygonRegionEntity['category'],
   payload: Record<string, unknown>,
   filePath: string,
@@ -280,6 +282,7 @@ function parsePolygonRegion(
   const ys = points.map((p) => p.y);
   return {
     recordId,
+    sectionIndex,
     category,
     subType,
     layerId: asNumber(payload.layerId) ?? 1,
@@ -313,6 +316,9 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     teardrops: new Map(),
     footprints: new Map(),
   };
+  const schematic: SchematicGeometry = {
+    wires: new Map(),
+  };
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
   const deviceLib = new Map<string, DeviceLibraryMeta>();
 
@@ -330,6 +336,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       nets,
       rules,
       pcb,
+      schematic,
       files,
       diagnostics,
     };
@@ -633,6 +640,22 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             filePath: relPath,
             ticket: record.meta.ticket,
           });
+        } else if (sec.docType === 'SCH_PAGE' && recordType === 'LINE') {
+          const x1 = asNumber(p.startX) ?? asNumber(p.x1);
+          const y1 = asNumber(p.startY) ?? asNumber(p.y1);
+          const x2 = asNumber(p.endX) ?? asNumber(p.x2);
+          const y2 = asNumber(p.endY) ?? asNumber(p.y2);
+          if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
+            schematic.wires.set(recordId, {
+              recordId,
+              x1,
+              y1,
+              x2,
+              y2,
+              lineGroup: asString(p.lineGroup),
+              filePath: relPath,
+            });
+          }
         } else if (sec.docType === 'PCB' && recordType === 'POLY') {
           const polyType = (asString(p.polyType) ?? '').toUpperCase();
           const layerId = asNumber(p.layerId) ?? 1;
@@ -640,10 +663,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             const outline = parseBoardOutline(recordId, p, relPath);
             if (outline) pcb.outlines.set(recordId, outline);
           } else if (polyType.includes('SLOT') || polyType.includes('CUTOUT') || layerId === 13) {
-            const cut = parsePolygonRegion(recordId, 'cutout', p, relPath, polyType || 'POLY_CUTOUT');
+            const cut = parsePolygonRegion(recordId, sec.sectionIndex, 'cutout', p, relPath, polyType || 'POLY_CUTOUT');
             if (cut) pcb.cutouts.set(recordId, cut);
           } else if (polyType.includes('PROHIBIT') || polyType.includes('KEEPOUT')) {
-            const ko = parsePolygonRegion(recordId, 'keepout', p, relPath, polyType);
+            const ko = parsePolygonRegion(recordId, sec.sectionIndex, 'keepout', p, relPath, polyType);
             if (ko) pcb.keepouts.set(recordId, ko);
           } else if (layerId === 3 || layerId === 4 || layerId === 48 || layerId === 49) {
             const { points } = parseEasyEdaPathToPoints(p.path);
@@ -666,6 +689,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
             pcb.tracks.set(recordId, {
               recordId,
+              sectionIndex: sec.sectionIndex,
               isArc: recordType === 'ARC',
               arcAngle: asNumber(p.arcAngle) ?? asNumber(p.angle),
               x1,
@@ -684,6 +708,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           if (vx !== undefined && vy !== undefined) {
             pcb.vias.set(recordId, {
               recordId,
+              sectionIndex: sec.sectionIndex,
               x: vx,
               y: vy,
               diameter: asNumber(p.diameter) ?? asNumber(p.outerDiameter) ?? asNumber(p.size) ?? 24,
@@ -708,6 +733,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             const rawShape = (asString(defPad.padType) ?? asString(p.shape) ?? 'ELLIPSE').toUpperCase();
             pcb.pads.set(recordId, {
               recordId,
+              sectionIndex: sec.sectionIndex,
               num: asString(p.num) ?? '',
               x: cx,
               y: cy,
@@ -733,6 +759,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         } else if (sec.docType === 'PCB' && (recordType === 'POUR' || recordType === 'FILL')) {
           const pour = parsePolygonRegion(
             recordId,
+            sec.sectionIndex,
             'pour',
             p,
             relPath,
@@ -742,10 +769,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         } else if (sec.docType === 'PCB' && (recordType === 'REGION' || recordType === 'PROHIBIT' || recordType === 'KEEPOUT')) {
           const regType = (asString(p.regionType) ?? asString(p.prohibitType) ?? recordType).toUpperCase();
           if (regType.includes('SLOT') || regType.includes('CUTOUT')) {
-            const cut = parsePolygonRegion(recordId, 'cutout', p, relPath, regType);
+            const cut = parsePolygonRegion(recordId, sec.sectionIndex, 'cutout', p, relPath, regType);
             if (cut) pcb.cutouts.set(recordId, cut);
           } else {
-            const ko = parsePolygonRegion(recordId, 'keepout', p, relPath, regType);
+            const ko = parsePolygonRegion(recordId, sec.sectionIndex, 'keepout', p, relPath, regType);
             if (ko) pcb.keepouts.set(recordId, ko);
           }
         } else if (sec.docType === 'PCB' && (recordType === 'STRING' || recordType === 'TEXT')) {
@@ -766,6 +793,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         } else if (sec.docType === 'PCB' && recordType === 'TEARDROP') {
           pcb.teardrops.set(recordId, {
             recordId,
+            sectionIndex: sec.sectionIndex,
             layerId: asNumber(p.layerId) ?? 1,
             netName: asString(p.netName) ?? asString(p.net),
             filePath: relPath,
@@ -878,6 +906,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     nets,
     rules,
     pcb,
+    schematic,
     files,
     diagnostics,
   };

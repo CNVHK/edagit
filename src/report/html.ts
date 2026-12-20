@@ -457,6 +457,109 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
   return { svg, viewBox: { minX, minY, width, height } };
 }
 
+export function renderRealSchematicSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff): {
+  svg: string;
+  viewBox: { minX: number; minY: number; width: number; height: number };
+} {
+  const compStatus = new Map<string, DiffStatus>();
+  for (const c of diff.components) compStatus.set(c.designator, c.kind);
+
+  const wireIds = [...new Set([...base.schematic.wires.keys(), ...target.schematic.wires.keys()])];
+  const allWires = wireIds.map((id) => {
+    const b = base.schematic.wires.get(id);
+    const t = target.schematic.wires.get(id);
+    const status: DiffStatus = !b && t ? 'added' : b && !t ? 'removed' : 'unchanged';
+    return { id, ent: (t ?? b)!, status };
+  });
+
+  const schComps = [...new Set([...base.components.keys(), ...target.components.keys()])]
+    .sort()
+    .map((des) => {
+      const ent = target.components.get(des) ?? base.components.get(des);
+      if (!ent || ent.x === undefined || ent.y === undefined) return null;
+      return { des, value: ent.value, x: ent.x, y: ent.y, status: compStatus.get(des) ?? 'unchanged' };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (allWires.length === 0 && schComps.length === 0) {
+    return {
+      svg: `<svg id="sch-svg" viewBox="0 0 800 450" class="cad-svg"><text x="400" y="225" text-anchor="middle" fill="#8b949e" font-size="14">No schematic geometry detected in this project.</text></svg>`,
+      viewBox: { minX: 0, minY: 0, width: 800, height: 450 },
+    };
+  }
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const w of allWires) {
+    xs.push(w.ent.x1, w.ent.x2);
+    ys.push(w.ent.y1, w.ent.y2);
+  }
+  for (const c of schComps) {
+    xs.push(c.x - 40, c.x + 40);
+    ys.push(c.y - 25, c.y + 25);
+  }
+
+  const rawMinX = Math.min(...xs);
+  const rawMaxX = Math.max(...xs);
+  const rawMinY = Math.min(...ys);
+  const rawMaxY = Math.max(...ys);
+  const span = Math.max(rawMaxX - rawMinX, rawMaxY - rawMinY, 200);
+  const pad = span * 0.14;
+  const minX = rawMinX - pad;
+  const maxX = rawMaxX + pad;
+  const minY = rawMinY - pad;
+  const maxY = rawMaxY + pad;
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const flipY = (y: number) => maxY + minY - y;
+
+  const wireSvg = allWires
+    .map((w) => {
+      const stroke = w.status === 'added' ? '#4ade80' : w.status === 'removed' ? '#f87171' : '#22c55e';
+      const dash = w.status === 'removed' ? ' stroke-dasharray="6,4"' : '';
+      return `<line x1="${w.ent.x1.toFixed(1)}" y1="${flipY(w.ent.y1).toFixed(1)}" x2="${w.ent.x2.toFixed(1)}" y2="${flipY(w.ent.y2).toFixed(1)}" stroke="${stroke}" stroke-width="${Math.max(1.5, span * 0.005).toFixed(1)}" stroke-linecap="round"${dash} />`;
+    })
+    .join('\n');
+
+  const compSvg = schComps
+    .map((c) => {
+      const sx = c.x;
+      const sy = flipY(c.y);
+      const stroke =
+        c.status === 'added'
+          ? '#4ade80'
+          : c.status === 'removed'
+            ? '#f87171'
+            : c.status === 'modified'
+              ? '#fbbf24'
+              : '#3b82f6';
+      const bw = Math.max(28, span * 0.11);
+      const bh = Math.max(18, span * 0.065);
+      const fontSz = Math.max(7, span * 0.025);
+      const prefix =
+        c.status === 'added' ? '+' : c.status === 'removed' ? '-' : c.status === 'modified' ? '~' : '';
+      return `<g class="sch-comp" data-id="${escapeHtml(c.des)}">
+        <rect x="${(sx - bw / 2).toFixed(1)}" y="${(sy - bh / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="rgba(59,130,246,0.12)" stroke="${stroke}" stroke-width="${Math.max(1.2, span * 0.004).toFixed(1)}" />
+        <text x="${sx.toFixed(1)}" y="${(sy - bh * 0.1).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-size="${fontSz.toFixed(1)}" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escapeHtml(prefix + c.des)}</text>
+        <text x="${sx.toFixed(1)}" y="${(sy + bh * 0.28).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="${(fontSz * 0.72).toFixed(1)}" font-family="ui-monospace,Consolas,monospace">${escapeHtml((c.value || '').slice(0, 12))}</text>
+      </g>`;
+    })
+    .join('\n');
+
+  const svg = `<svg id="sch-svg" viewBox="${minX.toFixed(1)} ${minY.toFixed(1)} ${width.toFixed(1)} ${height.toFixed(1)}" class="cad-svg">
+    <defs>
+      <pattern id="schGrid" width="25" height="25" patternUnits="userSpaceOnUse">
+        <path d="M 25 0 L 0 0 0 25" fill="none" class="grid-line" stroke-width="0.6" />
+      </pattern>
+    </defs>
+    <rect x="${(minX - width).toFixed(1)}" y="${(minY - height).toFixed(1)}" width="${(width * 3).toFixed(1)}" height="${(height * 3).toFixed(1)}" fill="url(#schGrid)" />
+    <g class="layer-sch-wires">${wireSvg}</g>
+    <g class="layer-sch-comps">${compSvg}</g>
+  </svg>`;
+
+  return { svg, viewBox: { minX, minY, width, height } };
+}
+
 export function renderHtmlDiffReport(
   base: CircuitIR,
   target: CircuitIR,
@@ -464,6 +567,7 @@ export function renderHtmlDiffReport(
   guard?: GuardReport,
 ): string {
   const { svg: pcbSvg, viewBox } = renderRealPcbSvg(base, target, diff);
+  const { svg: schSvg, viewBox: schViewBox } = renderRealSchematicSvg(base, target, diff);
 
   const compRows = diff.components
     .map((c) => {
@@ -696,6 +800,8 @@ export function renderHtmlDiffReport(
       <div class="viewport-col">
         <div class="cad-toolbar">
           <div class="tool-group">
+            <button class="btn active" id="btn-view-pcb" onclick="switchCadView('pcb')">PCB 视图</button>
+            <button class="btn" id="btn-view-sch" onclick="switchCadView('sch')">原理图视图</button>
             <button class="btn" onclick="resetView()">适应画布</button>
             <button class="btn" onclick="zoomBy(0.8)">放大 +</button>
             <button class="btn" onclick="zoomBy(1.25)">缩小 -</button>
@@ -786,13 +892,32 @@ export function renderHtmlDiffReport(
   </div>
 
   <script>
-    const initVB = ${JSON.stringify(viewBox)};
+    const viewSvgs = {
+      pcb: { svg: ${JSON.stringify(pcbSvg)}, viewBox: ${JSON.stringify(viewBox)} },
+      sch: { svg: ${JSON.stringify(schSvg)}, viewBox: ${JSON.stringify(schViewBox)} },
+    };
+    let activeView = 'pcb';
+    let initVB = { ...viewSvgs.pcb.viewBox };
     let vb = { ...initVB };
-    const svg = document.getElementById('pcb-svg');
     const stage = document.getElementById('cad-stage');
 
+    function getActiveSvg() {
+      return stage.querySelector('svg');
+    }
     function applyVB() {
-      svg.setAttribute('viewBox', vb.minX + ' ' + vb.minY + ' ' + vb.width + ' ' + vb.height);
+      const el = getActiveSvg();
+      if (el) el.setAttribute('viewBox', vb.minX + ' ' + vb.minY + ' ' + vb.width + ' ' + vb.height);
+    }
+    function switchCadView(name) {
+      activeView = name;
+      const entry = viewSvgs[name];
+      if (!entry) return;
+      document.getElementById('btn-view-pcb').classList.toggle('active', name === 'pcb');
+      document.getElementById('btn-view-sch').classList.toggle('active', name === 'sch');
+      stage.innerHTML = entry.svg + '<div class="cad-hint">滚轮缩放 · 左键拖拽平移 · 点击右侧器件自动居中聚焦</div>';
+      initVB = { ...entry.viewBox };
+      vb = { ...initVB };
+      applyVB();
     }
     function resetView() {
       vb = { ...initVB };

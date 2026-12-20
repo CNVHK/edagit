@@ -26,7 +26,7 @@ import {
   listCheckpoints,
   resolveSnapshot,
 } from '../vcs/git.js';
-import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
+import { detectEasyEdaCli, runEasyEdaDrcCheck } from '../bridge/easyeda-cli.js';
 import { startMcpStdioServer } from '../mcp/server.js';
 import { startWorkbenchServer } from '../server/index.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
@@ -167,12 +167,13 @@ program
   .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
   .option('-p, --policy <file>', 'Path to eda-guard.yaml policy file', 'eda-guard.yaml')
   .option('--html <file>', 'Write standalone interactive HTML report with guardrail findings')
+  .option('--drc', 'Also attempt online PCB DRC check via installed EasyEDA Pro CLI')
   .option('--json', 'Output machine-readable JSON report')
   .action(
     (
       base: string,
       target: string,
-      opts: { project: string; policy: string; html?: string; json?: boolean },
+      opts: { project: string; policy: string; html?: string; drc?: boolean; json?: boolean },
     ) => {
       const loaded = loadGuardPolicy(opts.policy);
       if (!loaded.policy) {
@@ -201,13 +202,26 @@ program
           fs.writeFileSync(outPath, html, 'utf8');
         }
 
+        const drcResult = opts.drc ? runEasyEdaDrcCheck(opts.project) : undefined;
+
         if (opts.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(JSON.stringify(drcResult ? { ...report, drc: drcResult } : report, null, 2));
         } else {
           console.log(formatGuardTerminal(report));
+          if (drcResult) {
+            console.log(
+              `\n[Online DRC] ${
+                drcResult.executed
+                  ? drcResult.passed
+                    ? `PASS — ${drcResult.summary}`
+                    : `FAIL — ${drcResult.summary}`
+                  : `SKIPPED — ${drcResult.summary}`
+              }`,
+            );
+          }
         }
 
-        if (!report.passed) {
+        if (!report.passed || (drcResult?.executed && !drcResult.passed)) {
           process.exitCode = 1;
         }
       } finally {
@@ -446,6 +460,7 @@ program
   .option('-p, --policy <file>', 'Optional eda-guard.yaml policy file for pre-release gating')
   .option('-o, --out <dir>', 'Output directory for release bundle', 'release')
   .option('--tag <version>', 'Release version label (e.g. v1.1.0)')
+  .option('--drc', 'Also attempt online PCB DRC check via installed EasyEDA Pro CLI')
   .option('--force', 'Write bundle even if guardrail check fails')
   .option('--json', 'Output JSON result')
   .action(
@@ -457,6 +472,7 @@ program
         policy?: string;
         out: string;
         tag?: string;
+        drc?: boolean;
         force?: boolean;
         json?: boolean;
       },
@@ -498,9 +514,10 @@ program
           : undefined;
 
         const cliInfo = detectEasyEdaCli();
+        const drcResult = opts.drc ? runEasyEdaDrcCheck(opts.project) : undefined;
         if (guard && !guard.passed && !opts.force) {
           if (opts.json) {
-            console.log(JSON.stringify({ passedGuard: false, guard }, null, 2));
+            console.log(JSON.stringify({ passedGuard: false, guard, drc: drcResult ?? null }, null, 2));
           } else {
             console.log(formatGuardTerminal(guard));
             console.error('\nRelease blocked by guardrail policy. Fix violations or pass --force.');
@@ -515,12 +532,13 @@ program
           diff,
           guard,
           cliInfo,
+          drcResult,
           outDir: opts.out,
           versionTag: opts.tag,
         });
 
         if (opts.json) {
-          console.log(JSON.stringify(bundle, null, 2));
+          console.log(JSON.stringify(drcResult ? { ...bundle, drc: drcResult } : bundle, null, 2));
         } else {
           console.log(`Release bundle written to ${bundle.outDir}:`);
           console.log(`  - ECN:      ${bundle.ecnPath}`);
@@ -529,6 +547,9 @@ program
           console.log(
             `  - EasyEDA CLI: ${cliInfo.available ? cliInfo.executable : 'offline headless mode'}`,
           );
+          if (drcResult) {
+            console.log(`  - Online DRC:  ${drcResult.summary}`);
+          }
         }
       } finally {
         baseSnap.cleanup();

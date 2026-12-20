@@ -184,25 +184,70 @@ export function performScopedRollback(
     }
   }
 
-  // 2. Nets rollback
+  // 2. Nets rollback (NET records + net-scoped PCB tracks, vias, pours, teardrops)
+  const reconcilePcbNetMap = (
+    baseMap: Map<string, { recordId: string; sectionIndex: number; netName?: string; filePath: string }>,
+    targetMap: Map<string, { recordId: string; sectionIndex: number; netName?: string; filePath: string }>,
+    netName: string,
+  ): boolean => {
+    let touched = false;
+    const ids = new Set<string>();
+    for (const [id, ent] of baseMap.entries()) {
+      if (ent.netName === netName) ids.add(id);
+    }
+    for (const [id, ent] of targetMap.entries()) {
+      if (ent.netName === netName) ids.add(id);
+    }
+    for (const id of ids) {
+      const bEnt = baseMap.get(id);
+      const tEnt = targetMap.get(id);
+      const fp = bEnt?.filePath ?? tEnt?.filePath;
+      if (!fp) continue;
+      const secIdx = tEnt?.sectionIndex ?? bEnt?.sectionIndex ?? 0;
+      const bSec = base.files.get(fp)?.sections[bEnt?.sectionIndex ?? secIdx];
+      const tSec = target.files.get(fp)?.sections[secIdx];
+      const bRec = bEnt ? bSec?.activeRecords.get(id) : undefined;
+      const tRec = tEnt ? tSec?.activeRecords.get(id) : undefined;
+
+      if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
+        queueOp(fp, { sectionIndex: secIdx, baseRec: bRec, targetRec: tRec });
+        touched = true;
+      } else if (!bRec && tRec) {
+        queueOp(fp, { sectionIndex: secIdx, baseRec: undefined, targetRec: tRec });
+        touched = true;
+      }
+    }
+    return touched;
+  };
+
   for (const netName of targetNetNames) {
+    let netTouched = false;
     const bNet = base.nets.get(netName);
     const tNet = target.nets.get(netName);
     const filePath = bNet?.filePath ?? tNet?.filePath;
-    if (!filePath) continue;
+    if (filePath) {
+      const sectionIndex = tNet?.sectionIndex ?? bNet?.sectionIndex ?? 0;
+      const bSec = base.files.get(filePath)?.sections[bNet?.sectionIndex ?? sectionIndex];
+      const tSec = target.files.get(filePath)?.sections[sectionIndex];
 
-    const sectionIndex = tNet?.sectionIndex ?? bNet?.sectionIndex ?? 0;
-    const bSec = base.files.get(filePath)?.sections[bNet?.sectionIndex ?? sectionIndex];
-    const tSec = target.files.get(filePath)?.sections[sectionIndex];
+      const bRec = bNet ? bSec?.activeRecords.get(bNet.recordId) : undefined;
+      const tRec = tNet ? tSec?.activeRecords.get(tNet.recordId) : undefined;
 
-    const bRec = bNet ? bSec?.activeRecords.get(bNet.recordId) : undefined;
-    const tRec = tNet ? tSec?.activeRecords.get(tNet.recordId) : undefined;
+      if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
+        queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
+        netTouched = true;
+      } else if (!bRec && tRec) {
+        queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
+        netTouched = true;
+      }
+    }
 
-    if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
-      queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
-      restoredNets.push(netName);
-    } else if (!bRec && tRec) {
-      queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
+    if (reconcilePcbNetMap(base.pcb.tracks, target.pcb.tracks, netName)) netTouched = true;
+    if (reconcilePcbNetMap(base.pcb.vias, target.pcb.vias, netName)) netTouched = true;
+    if (reconcilePcbNetMap(base.pcb.pours, target.pcb.pours, netName)) netTouched = true;
+    if (reconcilePcbNetMap(base.pcb.teardrops, target.pcb.teardrops, netName)) netTouched = true;
+
+    if (netTouched && !restoredNets.includes(netName)) {
       restoredNets.push(netName);
     }
   }

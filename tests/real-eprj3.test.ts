@@ -10,6 +10,7 @@ import {
   parseEprj3Directory,
   performScopedRollback,
   renderHtmlDiffReport,
+  renderRealSchematicSvg,
   resolveSnapshot,
   undoLastRollback,
   type GuardPolicy,
@@ -256,5 +257,56 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
     expect(html).toContain('pour-bot');
     expect(html).toContain('keepout-poly');
     expect(html).toContain('cutout-poly');
+  });
+
+  it('supports net-scoped PCB rollback (tracks & teardrops) and undo, leaving other nets intact', () => {
+    const workDir = cloneRealSample('edagit-net-rb-');
+    const baseSnap = resolveSnapshot('HEAD', REAL_SAMPLE_DIR);
+    try {
+      const baseIR = parseEprj3Directory(baseSnap.dir);
+      const targetIR = parseEprj3Directory(workDir);
+
+      // Confirm $1N8 tracks/teardrops exist in working tree and not in HEAD
+      const added1N8Tracks = [...targetIR.pcb.tracks.values()].filter(
+        (t) => t.netName === '$1N8' && !baseIR.pcb.tracks.has(t.recordId),
+      );
+      const added1N6Tracks = [...targetIR.pcb.tracks.values()].filter(
+        (t) => t.netName === '$1N6' && !baseIR.pcb.tracks.has(t.recordId),
+      );
+      expect(added1N8Tracks.length).toBeGreaterThan(0);
+      expect(added1N6Tracks.length).toBeGreaterThan(0);
+
+      // Rollback ONLY net $1N8
+      const rb = performScopedRollback(baseIR, targetIR, { nets: ['$1N8'] });
+      expect(rb.restoredNets).toContain('$1N8');
+      expect(rb.undoId).toBeDefined();
+
+      const afterIR = parseEprj3Directory(workDir);
+      expect(afterIR.diagnostics).toHaveLength(0);
+      expect([...afterIR.pcb.tracks.values()].filter((t) => t.netName === '$1N8')).toHaveLength(0);
+      expect([...afterIR.pcb.tracks.values()].filter((t) => t.netName === '$1N6').length).toBe(
+        added1N6Tracks.length,
+      );
+
+      // Undo restores $1N8 PCB tracks back cleanly
+      const undoRes = undoLastRollback(workDir);
+      expect(undoRes.revertedNets).toContain('$1N8');
+      const restoredIR = parseEprj3Directory(workDir);
+      expect([...restoredIR.pcb.tracks.values()].filter((t) => t.netName === '$1N8').length).toBe(
+        added1N8Tracks.length,
+      );
+    } finally {
+      baseSnap.cleanup();
+    }
+  });
+
+  it('extracts real schematic WIRE/LINE segments and renders real 2D schematic SVG', () => {
+    const ir = parseEprj3Directory(REAL_SAMPLE_DIR);
+    expect(ir.schematic.wires.size).toBeGreaterThan(0);
+    const diff = diffCircuits(ir, ir);
+    const sch = renderRealSchematicSvg(ir, ir, diff);
+    expect(sch.svg).toContain('id="sch-svg"');
+    expect(sch.svg).toContain('<line');
+    expect(sch.viewBox.width).toBeGreaterThan(0);
   });
 });

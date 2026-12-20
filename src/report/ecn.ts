@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CircuitIR, GuardReport, SemanticDiff } from '../types.js';
-import type { EasyEdaCliInfo } from '../bridge/easyeda-cli.js';
+import type { EasyEdaCliInfo, EasyEdaDrcResult } from '../bridge/easyeda-cli.js';
 import { renderHtmlDiffReport } from './html.js';
 
 export interface ReleaseBundleOptions {
@@ -10,6 +10,7 @@ export interface ReleaseBundleOptions {
   diff: SemanticDiff;
   guard?: GuardReport;
   cliInfo: EasyEdaCliInfo;
+  drcResult?: EasyEdaDrcResult;
   outDir: string;
   versionTag?: string;
 }
@@ -27,6 +28,7 @@ export function formatEcnMarkdown(
   cliInfo: EasyEdaCliInfo,
   guard?: GuardReport,
   versionTag?: string,
+  drcResult?: EasyEdaDrcResult,
 ): string {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const lines: string[] = [];
@@ -45,6 +47,17 @@ export function formatEcnMarkdown(
       cliInfo.available ? `✅ Detected (\`${cliInfo.executable}\`)` : 'ℹ️ Not detected (headless offline verification mode)'
     }`,
   );
+  if (drcResult) {
+    lines.push(
+      `- **Online DRC Check**: ${
+        drcResult.executed
+          ? drcResult.passed
+            ? `✅ PASS (${drcResult.summary})`
+            : `❌ FAIL (${drcResult.summary})`
+          : `ℹ️ Skipped (${drcResult.summary})`
+      }`,
+    );
+  }
   lines.push('');
 
   lines.push('## 1. Change Summary');
@@ -139,7 +152,7 @@ export function writeReleaseBundle(opts: ReleaseBundleOptions): ReleaseBundleRes
   const htmlPath = path.join(absOut, 'diff-report.html');
   const manifestPath = path.join(absOut, 'manifest.json');
 
-  const ecnMd = formatEcnMarkdown(opts.diff, opts.cliInfo, opts.guard, opts.versionTag);
+  const ecnMd = formatEcnMarkdown(opts.diff, opts.cliInfo, opts.guard, opts.versionTag, opts.drcResult);
   const html = renderHtmlDiffReport(opts.baseIR, opts.targetIR, opts.diff, opts.guard);
   const manifest = {
     versionTag: opts.versionTag ?? null,
@@ -148,6 +161,7 @@ export function writeReleaseBundle(opts: ReleaseBundleOptions): ReleaseBundleRes
     target: opts.diff.targetLabel,
     passedGuard: opts.guard ? opts.guard.passed : true,
     easyedaCli: opts.cliInfo,
+    drc: opts.drcResult ?? null,
     summary: opts.diff.summary,
     violations: opts.guard?.violations ?? [],
   };

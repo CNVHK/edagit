@@ -105,6 +105,7 @@ export interface PcbOutlineEntity {
 
 export interface PcbTrackEntity {
   recordId: string;
+  sectionIndex: number;
   isArc?: boolean;
   arcAngle?: number;
   x1: number;
@@ -119,6 +120,7 @@ export interface PcbTrackEntity {
 
 export interface PcbViaEntity {
   recordId: string;
+  sectionIndex: number;
   x: number;
   y: number;
   diameter: number;
@@ -130,6 +132,7 @@ export interface PcbViaEntity {
 
 export interface PcbStandalonePadEntity {
   recordId: string;
+  sectionIndex: number;
   num: string;
   x: number;
   y: number;
@@ -147,6 +150,7 @@ export interface PcbStandalonePadEntity {
 
 export interface PcbPolygonRegionEntity {
   recordId: string;
+  sectionIndex: number;
   category: 'pour' | 'keepout' | 'cutout';
   subType?: string;
   layerId: number;
@@ -172,9 +176,24 @@ export interface PcbSilkEntity {
 
 export interface PcbTeardropEntity {
   recordId: string;
+  sectionIndex: number;
   layerId: number;
   netName?: string;
   filePath: string;
+}
+
+export interface SchWireSegmentEntity {
+  recordId: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  lineGroup?: string;
+  filePath: string;
+}
+
+export interface SchematicGeometry {
+  wires: Map<string, SchWireSegmentEntity>;
 }
 
 export interface PcbGeometry {
@@ -222,6 +241,7 @@ export interface CircuitIR {
   nets: Map<string, NetEntity>; // key: net name
   rules: Map<string, DesignRuleEntity>; // key: rule key
   pcb: PcbGeometry;
+  schematic: SchematicGeometry;
   files: Map<string, FileLogState>; // key: relative file path
   diagnostics: ParseDiagnostic[];
 }

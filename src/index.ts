@@ -6,10 +6,10 @@ export { loadGuardPolicy, matchPattern, resolveComponentModule, resolveNetModule
 export { evaluateGuard } from './guard/engine.js';
 export { performScopedRollback, undoLastRollback, listUndoHistory } from './rollback/engine.js';
 export { formatDiffTerminal, formatDiffMarkdown, formatGuardTerminal } from './report/formatter.js';
-export { renderHtmlDiffReport } from './report/html.js';
+export { renderHtmlDiffReport, renderRealSchematicSvg } from './report/html.js';
 export { formatEcnMarkdown, writeReleaseBundle } from './report/ecn.js';
 export { createCheckpoint, listCheckpoints, resolveSnapshot, getGitVersionTree } from './vcs/git.js';
-export { detectEasyEdaCli, runEasyEdaCli } from './bridge/easyeda-cli.js';
+export { detectEasyEdaCli, runEasyEdaCli, runEasyEdaDrcCheck } from './bridge/easyeda-cli.js';
 export { startMcpStdioServer } from './mcp/server.js';
 export { createWorkbenchServer, startWorkbenchServer } from './server/index.js';
 export { renderDesktopWorkbenchHtml } from './server/ui.js';

@@ -16,7 +16,7 @@ import {
   getGitVersionTree,
   resolveSnapshot,
 } from '../vcs/git.js';
-import { renderRealPcbSvg } from '../report/html.js';
+import { renderRealPcbSvg, renderRealSchematicSvg } from '../report/html.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import { renderDesktopWorkbenchHtml } from './ui.js';
 import type { CircuitIR, GuardPolicy, RollbackScope } from '../types.js';
@@ -39,6 +39,9 @@ function createEmptyIR(label: string): CircuitIR {
       silks: new Map(),
       teardrops: new Map(),
       footprints: new Map(),
+    },
+    schematic: {
+      wires: new Map(),
     },
     files: new Map(),
     diagnostics: [],
@@ -261,6 +264,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
               })
             : undefined;
           const { svg, viewBox } = renderRealPcbSvg(baseIR, targetIR, diff);
+          const schRender = renderRealSchematicSvg(baseIR, targetIR, diff);
 
           sendJson(res, 200, {
             base: baseSpec,
@@ -275,6 +279,8 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
               : null,
             svg,
             viewBox,
+            schSvg: schRender.svg,
+            schViewBox: schRender.viewBox,
           });
         } finally {
           baseSnap?.cleanup();
