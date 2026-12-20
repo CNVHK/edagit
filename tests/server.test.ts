@@ -121,5 +121,15 @@ describe('edagit Desktop Workbench Server (HTTP API)', () => {
     expect(undoData.ok).toBe(true);
     expect(undoData.result.revertedComponents).toContain('R1');
     expect(parseEprj3Directory(repoDir).components.get('R1')?.value).toBe('4.7k');
-  });
+
+    // 7. GET /api/diff?base=EMPTY&target=HEAD (earliest commit baseline)
+    const emptyDiffRes = await fetch(`${baseUrl}/api/diff?base=EMPTY&target=HEAD`);
+    expect(emptyDiffRes.status).toBe(200);
+    const emptyDiffData = (await emptyDiffRes.json()) as {
+      diff: { summary: { componentsAdded: number } };
+      svg: string;
+    };
+    expect(emptyDiffData.diff.summary.componentsAdded).toBeGreaterThanOrEqual(5);
+    expect(emptyDiffData.svg).toContain('pcb-svg');
+  }, 20000);
 });

@@ -19,7 +19,31 @@ import {
 import { renderRealPcbSvg } from '../report/html.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import { renderDesktopWorkbenchHtml } from './ui.js';
-import type { GuardPolicy, RollbackScope } from '../types.js';
+import type { CircuitIR, GuardPolicy, RollbackScope } from '../types.js';
+
+function createEmptyIR(label: string): CircuitIR {
+  return {
+    rootDir: label,
+    projectName: label,
+    components: new Map(),
+    nets: new Map(),
+    rules: new Map(),
+    pcb: {
+      outlines: new Map(),
+      tracks: new Map(),
+      vias: new Map(),
+      pads: new Map(),
+      pours: new Map(),
+      keepouts: new Map(),
+      cutouts: new Map(),
+      silks: new Map(),
+      teardrops: new Map(),
+      footprints: new Map(),
+    },
+    files: new Map(),
+    diagnostics: [],
+  };
+}
 
 export interface ServeOptions {
   projectDir: string;
@@ -204,10 +228,26 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
         const targetSpec = url.searchParams.get('target') || 'WORKTREE';
         const resolvedTargetSpec = targetSpec === 'WORKTREE' ? absProject : targetSpec;
 
-        const baseSnap = resolveSnapshot(baseSpec, absProject);
-        const targetSnap = resolveSnapshot(resolvedTargetSpec, absProject);
+        let baseSnap: ReturnType<typeof resolveSnapshot> | undefined;
+        let targetSnap: ReturnType<typeof resolveSnapshot> | undefined;
         try {
-          const baseIR = parseEprj3Directory(baseSnap.dir);
+          let baseIR: CircuitIR;
+          if (baseSpec === 'EMPTY') {
+            baseIR = createEmptyIR('EMPTY');
+          } else {
+            try {
+              baseSnap = resolveSnapshot(baseSpec, absProject);
+              baseIR = parseEprj3Directory(baseSnap.dir);
+            } catch (err) {
+              if (baseSpec.endsWith('~1')) {
+                baseIR = createEmptyIR(baseSpec);
+              } else {
+                throw err;
+              }
+            }
+          }
+
+          targetSnap = resolveSnapshot(resolvedTargetSpec, absProject);
           const targetIR = parseEprj3Directory(targetSnap.dir);
           const diff = diffCircuits(baseIR, targetIR, {
             baseLabel: baseSpec,
@@ -237,8 +277,8 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
             viewBox,
           });
         } finally {
-          baseSnap.cleanup();
-          targetSnap.cleanup();
+          baseSnap?.cleanup();
+          targetSnap?.cleanup();
         }
         return;
       }

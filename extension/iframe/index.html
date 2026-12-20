@@ -228,6 +228,7 @@
     let selectedComps = new Set();
     let selectedNets = new Set();
     let activeTab = 'changes';
+    let diffReqSeq = 0;
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -249,47 +250,52 @@
     }
 
     async function loadStatus() {
+      let res;
       try {
-        const res = await fetch(API_BASE + '/api/status');
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json();
-        document.getElementById('proj-name').textContent = data.projectName;
-        document.getElementById('branch-name').textContent = data.branch;
-        document.getElementById('commit-branch').textContent = data.branch;
-        document.getElementById('btn-undo').disabled = !data.undos || data.undos.length === 0;
-        document.getElementById('btn-undo').textContent = data.undos && data.undos.length > 0
-          ? '↺ 取消回滚 (' + data.undos.length + ')'
-          : '↺ 取消回滚 (Undo)';
-
-        const histCount = (data.commits?.length || 0) + (data.checkpoints?.length || 0);
-        document.getElementById('cnt-history').textContent = String(histCount);
-
-        const hList = document.getElementById('history-list');
-        let html = '';
-        if (data.checkpoints && data.checkpoints.length > 0) {
-          html += '<div class="sec-hd"><span>本地安全快照 (Checkpoints)</span><span>' + data.checkpoints.length + '</span></div>';
-          for (const cp of data.checkpoints) {
-            html += '<div class="commit-item" onclick="selectHistoryDiff(\'checkpoint:' + cp + '\', \'WORKTREE\', this)">' +
-              '<div class="commit-msg">checkpoint:' + escapeHtmlClient(cp) + '</div>' +
-              '<div class="commit-meta"><span>对比当前工作区</span><span>本地快照</span></div></div>';
-          }
-        }
-        html += '<div class="sec-hd"><span>Git 提交历史 (Commits)</span><span>' + (data.commits?.length || 0) + '</span></div>';
-        const commits = data.commits || [];
-        for (let i = 0; i < commits.length; i++) {
-          const c = commits[i];
-          const prev = commits[i + 1] ? commits[i + 1].hash : c.hash + '~1';
-          html += '<div class="commit-item" onclick="selectHistoryDiff(\'' + prev + '\', \'' + c.hash + '\', this)">' +
-            '<div class="commit-msg">' + escapeHtmlClient(c.subject) + '</div>' +
-            '<div class="commit-meta"><span>' + c.hash + '</span><span>' + c.date + '</span></div></div>';
-        }
-        hList.innerHTML = html;
+        res = await fetch(API_BASE + '/api/status');
       } catch {
         const targetUrl = API_BASE || 'http://127.0.0.1:19876';
         const gBar = document.getElementById('guard-bar');
         gBar.className = 'guard-bar blocked';
         gBar.innerHTML = '<div>⚠️ 未连接到本地 edagit 服务 (' + escapeHtmlClient(targetUrl) + ')，请先在终端运行 <code>edagit serve &lt;工程目录&gt;</code> 后点击右上角「↻ 刷新」</div>';
+        return;
       }
+      const data = await res.json();
+      if (!res.ok || data.ok === false) {
+        showToast('读取状态失败: ' + (data.error || ('HTTP ' + res.status)));
+        return;
+      }
+      document.getElementById('proj-name').textContent = data.projectName;
+      document.getElementById('branch-name').textContent = data.branch;
+      document.getElementById('commit-branch').textContent = data.branch;
+      document.getElementById('btn-undo').disabled = !data.undos || data.undos.length === 0;
+      document.getElementById('btn-undo').textContent = data.undos && data.undos.length > 0
+        ? '↺ 取消回滚 (' + data.undos.length + ')'
+        : '↺ 取消回滚 (Undo)';
+
+      const histCount = (data.commits?.length || 0) + (data.checkpoints?.length || 0);
+      document.getElementById('cnt-history').textContent = String(histCount);
+
+      const hList = document.getElementById('history-list');
+      let html = '';
+      if (data.checkpoints && data.checkpoints.length > 0) {
+        html += '<div class="sec-hd"><span>本地安全快照 (Checkpoints)</span><span>' + data.checkpoints.length + '</span></div>';
+        for (const cp of data.checkpoints) {
+          html += '<div class="commit-item" onclick="selectHistoryDiff(\'checkpoint:' + cp + '\', \'WORKTREE\', this)">' +
+            '<div class="commit-msg">checkpoint:' + escapeHtmlClient(cp) + '</div>' +
+            '<div class="commit-meta"><span>对比当前工作区</span><span>本地快照</span></div></div>';
+        }
+      }
+      html += '<div class="sec-hd"><span>Git 提交历史 (Commits)</span><span>' + (data.commits?.length || 0) + '</span></div>';
+      const commits = data.commits || [];
+      for (let i = 0; i < commits.length; i++) {
+        const c = commits[i];
+        const prev = i < commits.length - 1 ? commits[i + 1].hash : 'EMPTY';
+        html += '<div class="commit-item" onclick="selectHistoryDiff(\'' + prev + '\', \'' + c.hash + '\', this)">' +
+          '<div class="commit-msg">' + escapeHtmlClient(c.subject) + '</div>' +
+          '<div class="commit-meta"><span>' + c.hash + '</span><span>' + c.date + '</span></div></div>';
+      }
+      hList.innerHTML = html;
     }
 
     function escapeHtmlClient(s) {
@@ -325,12 +331,12 @@
       updateSelectionUI();
       document.getElementById('compare-label').textContent = base + ' → ' + target;
 
-      let data;
+      const mySeq = ++diffReqSeq;
+      let res;
       try {
-        const res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target));
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        data = await res.json();
+        res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target));
       } catch {
+        if (mySeq !== diffReqSeq) return;
         const targetUrl = API_BASE || 'http://127.0.0.1:19876';
         const gBar = document.getElementById('guard-bar');
         gBar.className = 'guard-bar blocked';
@@ -342,8 +348,20 @@
           '<div style="font-size:12px;">启动后点击右上角「↻ 刷新」即可加载真实 PCB Diff 视图</div></div>';
         return;
       }
-      if (data.ok === false) {
-        showToast('加载失败: ' + data.error);
+      if (mySeq !== diffReqSeq) return;
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        showToast('解析响应失败: HTTP ' + res.status);
+        return;
+      }
+      if (!res.ok || data.ok === false) {
+        const errMsg = data.error || ('HTTP ' + res.status);
+        const gBar = document.getElementById('guard-bar');
+        gBar.className = 'guard-bar blocked';
+        gBar.innerHTML = '<div>❌ 加载对比失败: ' + escapeHtmlClient(errMsg) + '</div>';
+        showToast('加载失败: ' + errMsg);
         return;
       }
 
