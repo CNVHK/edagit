@@ -1118,7 +1118,6 @@ export function renderHtmlDiffReport(
       });
       if (matched.length > 0) {
         stage.classList.add('has-highlight');
-        frameElements(matched);
       }
     }
   </script>

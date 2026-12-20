@@ -721,7 +721,6 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       });
       if (matched.length > 0) {
         stageEl.classList.add('has-highlight');
-        frameElements(matched);
       }
     }
 
