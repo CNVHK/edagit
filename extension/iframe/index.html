@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>edagit — PCB Git Desktop</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      overflow: hidden;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: none;
+    }
+    .setup {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      max-width: 520px;
+      width: 100%;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 24px;
+    }
+    .badge {
+      display: inline-block;
+      background: #1677ff;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+    }
+    p {
+      margin: 0 0 14px;
+      color: #8b949e;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    pre {
+      margin: 0 0 14px;
+      padding: 12px;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      color: #58a6ff;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      overflow-x: auto;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      background: #1677ff;
+      border: 1px solid #1677ff;
+      color: #fff;
+      padding: 7px 14px;
+      border-radius: 5px;
+      font-size: 13px;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    button.secondary {
+      background: #21262d;
+      border-color: #30363d;
+      color: #e6edf3;
+    }
+    .status {
+      font-size: 12px;
+      color: #8b949e;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <iframe id="wb-frame" title="edagit Desktop Workbench"></iframe>
+  <div class="setup" id="setup-view">
+    <div class="card">
+      <span class="badge">edagit</span>
+      <h1>正在等待本地 edagit 服务</h1>
+      <p>
+        嘉立创扩展沙箱无法直接调用本机 Git。请在终端运行以下命令启动本地 PCB Git Desktop 工作台，然后点击「重新连接」：
+      </p>
+      <pre id="cmd-text">edagit serve &lt;你的 .eprj3 工程目录&gt;</pre>
+      <div class="actions">
+        <button onclick="probe()">重新连接</button>
+        <button class="secondary" onclick="copyCmd()">复制命令</button>
+      </div>
+      <div class="status" id="status-msg">检测地址：http://127.0.0.1:19876/api/status</div>
+    </div>
+  </div>
+
+  <script>
+    const SERVER = 'http://127.0.0.1:19876';
+
+    async function probe() {
+      const msg = document.getElementById('status-msg');
+      msg.textContent = '正在连接 ' + SERVER + ' ...';
+      try {
+        const res = await fetch(SERVER + '/api/status', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const frame = document.getElementById('wb-frame');
+        frame.src = SERVER + '/';
+        frame.style.display = 'block';
+        document.getElementById('setup-view').style.display = 'none';
+      } catch (err) {
+        msg.textContent = '尚未连接：请确认终端已启动 edagit serve（默认端口 19876）。';
+      }
+    }
+
+    function copyCmd() {
+      const txt = 'edagit serve .';
+      navigator.clipboard?.writeText(txt).then(() => {
+        document.getElementById('status-msg').textContent = '已复制命令：' + txt;
+      });
+    }
+
+    probe();
+  </script>
+</body>
+</html>

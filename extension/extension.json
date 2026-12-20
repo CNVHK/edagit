@@ -1,0 +1,64 @@
+{
+  "name": "edagit-companion",
+  "uuid": "e7a91700edac00010000000000000001",
+  "displayName": "edagit PCB Git Desktop",
+  "description": "在嘉立创EDA专业版内嵌入 GitHub Desktop 风格的 PCB 语义 Diff、防越界门禁、局部回滚与 Undo 工作台。",
+  "version": "0.2.0",
+  "publisher": "edagit",
+  "engines": {
+    "eda": "^3.0.0"
+  },
+  "license": "MIT",
+  "entry": "./dist/index",
+  "headerMenus": {
+    "home": [
+      {
+        "id": "edagit_menu_home",
+        "title": "edagit",
+        "menuItems": [
+          {
+            "id": "edagit_open_home",
+            "title": "打开 PCB Git Desktop 工作台...",
+            "registerFn": "openWorkbench"
+          }
+        ]
+      }
+    ],
+    "sch": [
+      {
+        "id": "edagit_menu_sch",
+        "title": "edagit",
+        "menuItems": [
+          {
+            "id": "edagit_open_sch",
+            "title": "打开 PCB Git Desktop 工作台...",
+            "registerFn": "openWorkbench"
+          },
+          {
+            "id": "edagit_cp_sch",
+            "title": "快速打快照 (Checkpoint)",
+            "registerFn": "quickCheckpoint"
+          }
+        ]
+      }
+    ],
+    "pcb": [
+      {
+        "id": "edagit_menu_pcb",
+        "title": "edagit",
+        "menuItems": [
+          {
+            "id": "edagit_open_pcb",
+            "title": "打开 PCB Git Desktop 工作台...",
+            "registerFn": "openWorkbench"
+          },
+          {
+            "id": "edagit_cp_pcb",
+            "title": "快速打快照 (Checkpoint)",
+            "registerFn": "quickCheckpoint"
+          }
+        ]
+      }
+    ]
+  }
+}

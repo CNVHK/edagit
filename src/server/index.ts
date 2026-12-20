@@ -1,0 +1,329 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { parseEprj3Directory } from '../parser/eprj3.js';
+import { diffCircuits } from '../diff/engine.js';
+import { loadGuardPolicy } from '../guard/policy.js';
+import { evaluateGuard } from '../guard/engine.js';
+import {
+  listUndoHistory,
+  performScopedRollback,
+  undoLastRollback,
+} from '../rollback/engine.js';
+import {
+  createCheckpoint,
+  getGitVersionTree,
+  resolveSnapshot,
+} from '../vcs/git.js';
+import { renderRealPcbSvg } from '../report/html.js';
+import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
+import { renderDesktopWorkbenchHtml } from './ui.js';
+import type { GuardPolicy, RollbackScope } from '../types.js';
+
+export interface ServeOptions {
+  projectDir: string;
+  policyPath?: string;
+  port?: number;
+  host?: string;
+}
+
+interface CommitEntry {
+  hash: string;
+  date: string;
+  refs: string;
+  subject: string;
+}
+
+function getCurrentBranch(projectDir: string): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: path.resolve(projectDir),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return 'local';
+  }
+}
+
+function getStructuredCommits(projectDir: string, limit = 30): CommitEntry[] {
+  const absProject = path.resolve(projectDir);
+  try {
+    const gitRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: absProject,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    const relProject = path.relative(gitRoot, absProject).replace(/\\/g, '/');
+    const args = [
+      'log',
+      '--date=short',
+      '--pretty=format:%h\t%ad\t%D\t%s',
+      '-n',
+      String(limit),
+    ];
+    if (relProject) args.push('--', relProject);
+    const out = execFileSync('git', args, {
+      cwd: gitRoot,
+      encoding: 'utf8',
+      maxBuffer: 128 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (!out) return [];
+    return out.split(/\r?\n/).map((line) => {
+      const [hash = '', date = '', refs = '', ...rest] = line.split('\t');
+      return { hash, date, refs, subject: rest.join('\t') };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function commitProjectChanges(
+  projectDir: string,
+  message: string,
+): { commitHash: string; message: string } {
+  const absProject = path.resolve(projectDir);
+  const gitRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    cwd: absProject,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  const relProject = path.relative(gitRoot, absProject).replace(/\\/g, '/') || '.';
+
+  execFileSync('git', ['add', '--', relProject], {
+    cwd: gitRoot,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  execFileSync('git', ['commit', '-m', message], {
+    cwd: gitRoot,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const commitHash = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+    cwd: gitRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  return { commitHash, message };
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: http.ServerResponse, status: number, data: unknown) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  });
+  res.end(body);
+}
+
+export function createWorkbenchServer(options: ServeOptions): http.Server {
+  const absProject = path.resolve(options.projectDir);
+  const defaultPolicy =
+    options.policyPath ?? path.join(absProject, 'eda-guard.yaml');
+
+  const loadOptionalPolicy = (): GuardPolicy | undefined => {
+    if (!fs.existsSync(defaultPolicy)) return undefined;
+    const loaded = loadGuardPolicy(defaultPolicy);
+    return loaded.policy;
+  };
+
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+      });
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+    const pathname = url.pathname;
+
+    try {
+      // Serve main GitHub Desktop-style PCB Workbench UI
+      if (req.method === 'GET' && pathname === '/') {
+        const html = renderDesktopWorkbenchHtml(path.basename(absProject));
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.end(html);
+        return;
+      }
+
+      // GET /api/status — project metadata, branch, commits, checkpoints, undo stack, CLI status
+      if (req.method === 'GET' && pathname === '/api/status') {
+        const tree = getGitVersionTree(absProject, 30);
+        const commits = getStructuredCommits(absProject, 30);
+        const undos = listUndoHistory(absProject);
+        const policy = loadOptionalPolicy();
+        const cli = detectEasyEdaCli();
+        sendJson(res, 200, {
+          projectName: path.basename(absProject),
+          projectDir: absProject,
+          branch: getCurrentBranch(absProject),
+          inGitRepo: tree.inGitRepo,
+          commits,
+          checkpoints: tree.checkpoints,
+          undos,
+          hasPolicy: Boolean(policy),
+          lockedModules: policy?.lockedModules ?? [],
+          easyedaCli: cli,
+        });
+        return;
+      }
+
+      // GET /api/diff?base=HEAD&target=WORKTREE
+      if (req.method === 'GET' && pathname === '/api/diff') {
+        const baseSpec = url.searchParams.get('base') || 'HEAD';
+        const targetSpec = url.searchParams.get('target') || 'WORKTREE';
+        const resolvedTargetSpec = targetSpec === 'WORKTREE' ? absProject : targetSpec;
+
+        const baseSnap = resolveSnapshot(baseSpec, absProject);
+        const targetSnap = resolveSnapshot(resolvedTargetSpec, absProject);
+        try {
+          const baseIR = parseEprj3Directory(baseSnap.dir);
+          const targetIR = parseEprj3Directory(targetSnap.dir);
+          const diff = diffCircuits(baseIR, targetIR, {
+            baseLabel: baseSpec,
+            targetLabel: targetSpec,
+          });
+          const policy = loadOptionalPolicy();
+          const guard = policy
+            ? evaluateGuard(baseIR, targetIR, policy, {
+                baseRefLabel: baseSpec,
+                targetRefLabel: targetSpec,
+              })
+            : undefined;
+          const { svg, viewBox } = renderRealPcbSvg(baseIR, targetIR, diff);
+
+          sendJson(res, 200, {
+            base: baseSpec,
+            target: targetSpec,
+            diff,
+            guard: guard
+              ? {
+                  passed: guard.passed,
+                  violations: guard.violations,
+                  suggestedCommands: guard.suggestedCommands,
+                }
+              : null,
+            svg,
+            viewBox,
+          });
+        } finally {
+          baseSnap.cleanup();
+          targetSnap.cleanup();
+        }
+        return;
+      }
+
+      // POST /api/checkpoint
+      if (req.method === 'POST' && pathname === '/api/checkpoint') {
+        const body = await readJsonBody(req);
+        const name = typeof body.name === 'string' ? body.name : undefined;
+        const cp = createCheckpoint(absProject, name);
+        sendJson(res, 200, { ok: true, checkpoint: cp });
+        return;
+      }
+
+      // POST /api/rollback
+      if (req.method === 'POST' && pathname === '/api/rollback') {
+        const body = await readJsonBody(req);
+        const baseSpec = typeof body.base === 'string' ? body.base : 'HEAD';
+        const policy = loadOptionalPolicy();
+        const scope: RollbackScope = {
+          module: typeof body.module === 'string' ? body.module : undefined,
+          components: Array.isArray(body.components) ? body.components.map(String) : undefined,
+          nets: Array.isArray(body.nets) ? body.nets.map(String) : undefined,
+          rules: Boolean(body.rules),
+        };
+        const baseSnap = resolveSnapshot(baseSpec, absProject);
+        try {
+          const baseIR = parseEprj3Directory(baseSnap.dir);
+          const targetIR = parseEprj3Directory(absProject);
+          const result = performScopedRollback(baseIR, targetIR, scope, {
+            policy,
+            dryRun: Boolean(body.dryRun),
+          });
+          sendJson(res, 200, { ok: true, result });
+        } finally {
+          baseSnap.cleanup();
+        }
+        return;
+      }
+
+      // POST /api/undo
+      if (req.method === 'POST' && pathname === '/api/undo') {
+        const body = await readJsonBody(req);
+        const undoId = typeof body.undoId === 'string' ? body.undoId : undefined;
+        const result = undoLastRollback(absProject, { undoId });
+        sendJson(res, 200, { ok: true, result });
+        return;
+      }
+
+      // POST /api/commit
+      if (req.method === 'POST' && pathname === '/api/commit') {
+        const body = await readJsonBody(req);
+        const message = typeof body.message === 'string' ? body.message.trim() : '';
+        if (!message) {
+          sendJson(res, 400, { ok: false, error: 'Commit message is required.' });
+          return;
+        }
+        const result = commitProjectChanges(absProject, message);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: `Not found: ${pathname}` });
+    } catch (err) {
+      sendJson(res, 500, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  return server;
+}
+
+export function startWorkbenchServer(options: ServeOptions): Promise<{
+  server: http.Server;
+  url: string;
+}> {
+  const port = options.port ?? 19876;
+  const host = options.host ?? '127.0.0.1';
+  const server = createWorkbenchServer(options);
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      resolve({ server, url: `http://${host}:${port}` });
+    });
+  });
+}

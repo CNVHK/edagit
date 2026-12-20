@@ -32,7 +32,7 @@ function transformPoint(
   };
 }
 
-function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff): {
+export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff): {
   svg: string;
   viewBox: { minX: number; minY: number; width: number; height: number };
 } {

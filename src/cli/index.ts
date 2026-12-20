@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Command } from 'commander';
@@ -27,6 +28,7 @@ import {
 } from '../vcs/git.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import { startMcpStdioServer } from '../mcp/server.js';
+import { startWorkbenchServer } from '../server/index.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
 
 const program = new Command();
@@ -393,6 +395,45 @@ mcpCmd
   .action(() => {
     startMcpStdioServer();
   });
+
+program
+  .command('serve')
+  .description(
+    'Start local GitHub Desktop-style PCB Git Workbench HTTP server (also used by edagit-companion.eext)',
+  )
+  .argument('[projectDir]', 'Path to .eprj3 project directory', '.')
+  .option('-p, --port <port>', 'Port to listen on', '19876')
+  .option('--host <host>', 'Host interface to bind', '127.0.0.1')
+  .option('--policy <file>', 'Optional path to eda-guard.yaml policy file')
+  .option('--open', 'Automatically open the workbench URL in default browser')
+  .action(
+    async (
+      projectDir: string,
+      opts: { port: string; host: string; policy?: string; open?: boolean },
+    ) => {
+      const port = Number.parseInt(opts.port, 10) || 19876;
+      const { url } = await startWorkbenchServer({
+        projectDir,
+        policyPath: opts.policy,
+        port,
+        host: opts.host,
+      });
+      console.log(`edagit Desktop Workbench listening on ${url}`);
+      console.log(`Project: ${path.resolve(projectDir)}`);
+      console.log(
+        `EasyEDA Pro Companion Extension: open menu [edagit] -> [打开 PCB Git Desktop 工作台] to connect automatically.`,
+      );
+      if (opts.open) {
+        if (process.platform === 'win32') {
+          execFile('cmd.exe', ['/c', 'start', '', url]);
+        } else if (process.platform === 'darwin') {
+          execFile('open', [url]);
+        } else {
+          execFile('xdg-open', [url]);
+        }
+      }
+    },
+  );
 
 program
   .command('release')

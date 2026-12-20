@@ -11,3 +11,5 @@ export { formatEcnMarkdown, writeReleaseBundle } from './report/ecn.js';
 export { createCheckpoint, listCheckpoints, resolveSnapshot, getGitVersionTree } from './vcs/git.js';
 export { detectEasyEdaCli, runEasyEdaCli } from './bridge/easyeda-cli.js';
 export { startMcpStdioServer } from './mcp/server.js';
+export { createWorkbenchServer, startWorkbenchServer } from './server/index.js';
+export { renderDesktopWorkbenchHtml } from './server/ui.js';
