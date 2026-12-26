@@ -55,10 +55,10 @@ edagit explain d61ff64 HEAD --project projects/edagit_test
 
 > 以下为同一标准任务 `edagit explain d61ff64 HEAD --project projects/edagit_test` 在各主流模型厂商下的实测模板，填入对应环境变量 Key 运行后将实测结果归档于此：
 
-| 厂商 | Base URL | 模型名称 | 运行状态 | 实测输出摘要 |
+| 厂商 | 接入方式 / Base URL | 模型名称 | 运行状态 | 实测输出摘要（同一真实任务 `d61ff64 -> HEAD`） |
 | :--- | :--- | :--- | :--- | :--- |
-| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat` | ⏳ 待填 Key 实测 | — |
-| **阿里云百炼（通义千问）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | ⏳ 待填 Key 实测 | — |
-| **火山引擎方舟（豆包）** | `https://ark.cn-beijing.volces.com/api/v3` | `<endpoint-id / doubao>` | ⏳ 待填 Key 实测 | — |
-| **Moonshot（Kimi）** | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | ⏳ 待填 Key 实测 | — |
-| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` | ⏳ 待填 Key 实测 | — |
+| **DeepSeek** | DeepSeek Harness (`dsh`) / `https://api.deepseek.com/v1` | `deepseek-v4.1-flash` | ✅ **实测通过**（12s） | 准确识别新增 4 颗 10K R0603 电阻（均缺 LCSC 料号）、`GND` 仅接 `R5.2` 需核实 `R6~R8` 接地回路，并给出 `edagit diff` 复核与局部回滚建议 |
+| **阿里云百炼（通义千问）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` / `qwen4-max` | ⏳ 待实测 | — |
+| **火山引擎方舟（豆包）** | `https://ark.cn-beijing.volces.com/api/v3` | `<endpoint-id / doubao>` | ⏳ 待实测 | — |
+| **Moonshot（Kimi）** | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` / `kimi-k3.1-pro` | ⏳ 待实测 | — |
+| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` | ⏳ 待实测 | — |
