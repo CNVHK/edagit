@@ -29,6 +29,7 @@ import {
 import { detectEasyEdaCli, runEasyEdaDrcCheck } from '../bridge/easyeda-cli.js';
 import { startMcpStdioServer } from '../mcp/server.js';
 import { startWorkbenchServer } from '../server/index.js';
+import { explainHardwareDiff, getLlmProviderStatus } from '../llm/explain.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
 
 const program = new Command();
@@ -553,6 +554,94 @@ program
           if (drcResult) {
             console.log(`  - Online DRC:  ${drcResult.summary}`);
           }
+        }
+      } finally {
+        baseSnap.cleanup();
+        targetSnap.cleanup();
+      }
+    },
+  );
+
+program
+  .command('provider')
+  .description('Inspect configured LLM provider settings for edagit explain (never prints API keys)')
+  .option('--json', 'Output JSON summary')
+  .action((opts: { json?: boolean }) => {
+    const status = getLlmProviderStatus();
+    if (opts.json) {
+      console.log(JSON.stringify(status, null, 2));
+      return;
+    }
+    console.log(`edagit LLM Provider Status:`);
+    console.log(`  Configured: ${status.configured ? 'YES (EDAGIT_LLM_API_KEY detected)' : 'NO (offline deterministic fallback mode)'}`);
+    console.log(`  Provider:   ${status.provider}`);
+    console.log(`  Base URL:   ${status.baseUrl}`);
+    console.log(`  Model:      ${status.model}`);
+  });
+
+program
+  .command('explain')
+  .description('Generate engineer-readable review explanation (OpenAI-compatible LLM with automatic deterministic fallback)')
+  .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD)')
+  .argument('[target]', 'Target directory or Git ref', '.')
+  .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
+  .option('-p, --policy <file>', 'Optional path to eda-guard.yaml policy file')
+  .option('--model <name>', 'Override EDAGIT_LLM_MODEL')
+  .option('--base-url <url>', 'Override EDAGIT_LLM_BASE_URL')
+  .option('--provider <name>', 'Override EDAGIT_LLM_PROVIDER display label')
+  .option('--offline', 'Force offline deterministic rule explanation without calling any LLM API')
+  .option('--json', 'Output JSON result')
+  .action(
+    async (
+      base: string,
+      target: string,
+      opts: {
+        project: string;
+        policy?: string;
+        model?: string;
+        baseUrl?: string;
+        provider?: string;
+        offline?: boolean;
+        json?: boolean;
+      },
+    ) => {
+      let policy: GuardPolicy | undefined;
+      if (opts.policy) {
+        const loaded = loadGuardPolicy(opts.policy);
+        if (!loaded.policy) {
+          console.error(`Policy Error: ${loaded.error}`);
+          process.exitCode = 2;
+          return;
+        }
+        policy = loaded.policy;
+      }
+
+      const baseSnap = resolveSnapshot(base, opts.project);
+      const targetSnap = resolveSnapshot(target, opts.project);
+      try {
+        const baseIR = parseEprj3Directory(baseSnap.dir);
+        const targetIR = parseEprj3Directory(targetSnap.dir);
+        const diff = diffCircuits(baseIR, targetIR, {
+          baseLabel: baseSnap.label,
+          targetLabel: targetSnap.label,
+        });
+        const guard = policy
+          ? evaluateGuard(baseIR, targetIR, policy, {
+              baseRefLabel: baseSnap.label,
+              targetRefLabel: targetSnap.label,
+            })
+          : undefined;
+        const result = await explainHardwareDiff(diff, guard, {
+          model: opts.model,
+          baseUrl: opts.baseUrl,
+          provider: opts.provider,
+          offline: opts.offline,
+        });
+
+        if (opts.json) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          console.log(result.summary);
         }
       } finally {
         baseSnap.cleanup();

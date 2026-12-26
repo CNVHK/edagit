@@ -6,6 +6,7 @@ import { evaluateGuard } from '../guard/engine.js';
 import { performScopedRollback, undoLastRollback } from '../rollback/engine.js';
 import { createCheckpoint, resolveSnapshot } from '../vcs/git.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
+import { explainHardwareDiff } from '../llm/explain.js';
 import type { GuardPolicy, RollbackScope } from '../types.js';
 
 interface JsonRpcRequest {
@@ -97,9 +98,27 @@ const TOOLS = [
       required: ['targetDir'],
     },
   },
+  {
+    name: 'eda_explain_diff',
+    description: 'Generate an engineer-readable review summary for a semantic diff using an OpenAI-compatible LLM (via EDAGIT_LLM_* env vars) with automatic deterministic fallback when offline or unconfigured.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base: { type: 'string', description: 'Base directory, checkpoint:<name>, or Git ref' },
+        target: { type: 'string', description: 'Target directory or Git ref' },
+        projectDir: { type: 'string', description: 'Project root used when resolving Git refs or checkpoints' },
+        policyPath: { type: 'string', description: 'Optional path to eda-guard.yaml policy file' },
+        model: { type: 'string', description: 'Optional model name override' },
+        baseUrl: { type: 'string', description: 'Optional OpenAI-compatible base URL override' },
+        provider: { type: 'string', description: 'Optional provider display label' },
+        offline: { type: 'boolean', description: 'Force offline deterministic rule explanation' },
+      },
+      required: ['base', 'target'],
+    },
+  },
 ];
 
-function handleToolCall(name: string, args: Record<string, unknown>): unknown {
+async function handleToolCall(name: string, args: Record<string, unknown>): Promise<unknown> {
   if (name === 'eda_project_summary') {
     const projectDir = String(args.projectDir ?? '.');
     const ir = parseEprj3Directory(projectDir);
@@ -197,6 +216,43 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
     });
   }
 
+  if (name === 'eda_explain_diff') {
+    const projectDir = typeof args.projectDir === 'string' ? args.projectDir : '.';
+    let policy: GuardPolicy | undefined;
+    if (typeof args.policyPath === 'string') {
+      const loaded = loadGuardPolicy(args.policyPath);
+      if (!loaded.policy) {
+        return { error: loaded.error };
+      }
+      policy = loaded.policy;
+    }
+    const baseSnap = resolveSnapshot(String(args.base), projectDir);
+    const targetSnap = resolveSnapshot(String(args.target), projectDir);
+    try {
+      const baseIR = parseEprj3Directory(baseSnap.dir);
+      const targetIR = parseEprj3Directory(targetSnap.dir);
+      const diff = diffCircuits(baseIR, targetIR, {
+        baseLabel: baseSnap.label,
+        targetLabel: targetSnap.label,
+      });
+      const guard = policy
+        ? evaluateGuard(baseIR, targetIR, policy, {
+            baseRefLabel: baseSnap.label,
+            targetRefLabel: targetSnap.label,
+          })
+        : undefined;
+      return await explainHardwareDiff(diff, guard, {
+        model: typeof args.model === 'string' ? args.model : undefined,
+        baseUrl: typeof args.baseUrl === 'string' ? args.baseUrl : undefined,
+        provider: typeof args.provider === 'string' ? args.provider : undefined,
+        offline: Boolean(args.offline),
+      });
+    } finally {
+      baseSnap.cleanup();
+      targetSnap.cleanup();
+    }
+  }
+
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -213,7 +269,7 @@ export function startMcpStdioServer(): void {
     process.stdout.write(`${JSON.stringify(msg)}\n`);
   };
 
-  rl.on('line', (line) => {
+  rl.on('line', async (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
 
@@ -249,7 +305,7 @@ export function startMcpStdioServer(): void {
         const params = req.params ?? {};
         const toolName = String(params.name ?? '');
         const toolArgs = (params.arguments as Record<string, unknown>) ?? {};
-        const output = handleToolCall(toolName, toolArgs);
+        const output = await handleToolCall(toolName, toolArgs);
         send({
           jsonrpc: '2.0',
           id: req.id ?? null,

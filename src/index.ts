@@ -13,3 +13,8 @@ export { detectEasyEdaCli, runEasyEdaCli, runEasyEdaDrcCheck } from './bridge/ea
 export { startMcpStdioServer } from './mcp/server.js';
 export { createWorkbenchServer, startWorkbenchServer } from './server/index.js';
 export { renderDesktopWorkbenchHtml } from './server/ui.js';
+export {
+  buildDeterministicExplanation,
+  explainHardwareDiff,
+  getLlmProviderStatus,
+} from './llm/explain.js';
