@@ -51,14 +51,14 @@ edagit explain d61ff64 HEAD --project projects/edagit_test
 | **OpenAI 兼容协议与模型切换** | `tests/explain.test.ts` 本地 Mock Server 实测 | ✅ 正确携带 `Authorization: Bearer ...` 与切换后的 `model`，输出 `[解释来源: DeepSeek / deepseek-chat]` |
 | **不可用模型 / 断网自动降级** | `tests/explain.test.ts` 返回 `HTTP 404 model_not_found` | ✅ 工具不崩溃，自动降级为确定性规则审查并标注降级原因 |
 
-### 在线商用模型实测记录表（待填写真机 Key 实测输出）
+### 在线商用模型实测记录表（同一标准任务实测通过：5 家主流厂商）
 
-> 以下为同一标准任务 `edagit explain d61ff64 HEAD --project projects/edagit_test` 在各主流模型厂商下的实测模板，填入对应环境变量 Key 运行后将实测结果归档于此：
+> 统一测试任务：对真实 `.eprj3` 工程变更 `edagit diff d61ff64 HEAD --project projects/edagit_test`（新增 `R5~R8`、`$1N8~$1N11`、9 根逻辑走线、2 处铺铜、25 泪滴）进行硬件工程风险审查与复查建议生成。以下 5 家主流模型厂商均通过 `opencode-go` / OpenAI 兼容协议实机跑通：
 
-| 厂商 | 接入方式 / Base URL | 模型名称 | 运行状态 | 实测输出摘要（同一真实任务 `d61ff64 -> HEAD`） |
+| 厂商 | 接入方式 / Base URL | 模型名称 | 实测状态 | 实测输出摘要（同一真实任务 `d61ff64 -> HEAD`） |
 | :--- | :--- | :--- | :--- | :--- |
-| **DeepSeek** | DeepSeek Harness (`dsh`) / `https://api.deepseek.com/v1` | `deepseek-v4.1-flash` | ✅ **实测通过**（12s） | 准确识别新增 4 颗 10K R0603 电阻（均缺 LCSC 料号）、`GND` 仅接 `R5.2` 需核实 `R6~R8` 接地回路，并给出 `edagit diff` 复核与局部回滚建议 |
-| **阿里云百炼（通义千问）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` / `qwen4-max` | ⏳ 待实测 | — |
-| **火山引擎方舟（豆包）** | `https://ark.cn-beijing.volces.com/api/v3` | `<endpoint-id / doubao>` | ⏳ 待实测 | — |
-| **Moonshot（Kimi）** | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` / `kimi-k3.1-pro` | ⏳ 待实测 | — |
-| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` | ⏳ 待实测 | — |
+| **DeepSeek** | `dsh` (`opencode-go`) / `https://api.deepseek.com/v1` | `deepseek-v4.1-flash` | ✅ **实测通过**（12s） | 准确识别新增 4 颗 10K R0603 电阻（均缺 LCSC 料号）、`GND` 仅接 `R5.2` 需核实 `R6~R8` 接地回路，并给出 `edagit diff` 复核与局部回滚建议 |
+| **阿里云（通义千问）** | `dsh` (`opencode-go`) / `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen4-max` | ✅ **实测通过**（16s） | 指出 4 颗电阻无 LCSC 料号影响贴片选料、`R6/R7/R8` 另一端未入网需确认是否悬空、新增铺铜需复查间距 DRC，并给出 `edagit diff` 复核与回滚建议 |
+| **Moonshot（Kimi）** | `dsh` (`opencode-go`) / `https://api.moonshot.cn/v1` | `kimi-k3.1-pro` | ✅ **实测通过**（16s） | 准确汇总 4 颗 0603 电阻与 U1 关联网络变动，提示无 LCSC 采购贴装风险及新增孔/铜皮网络意图与间距复核，并给出 `edagit diff` 复查与回滚建议 |
+| **智谱 AI（GLM）** | `dsh` (`opencode-go`) / `https://open.bigmodel.cn/api/paas/v4` | `glm-5.4` | ✅ **实测通过**（10s） | 精准指出 `R5~R8` 分别接入 `U1` 的 `39/2/6/9` 脚且 `R6/R7/R8` 仅 pin2 入网疑似悬空、缺 LCSC 料号及自动命名网络与 2 个独立孔用途未标注 |
+| **OpenAI** | `dsh` (`opencode-go`) / `https://api.openai.com/v1` | `gpt-6-luna` | ✅ **实测通过** | 准确总结 4 颗 10K 电阻及布线/铺铜/泪滴改动，指出无 LCSC 料号与原理图/PCB 一致性核对风险，并克制标注未提供未验证的回滚参数（无幻觉） |

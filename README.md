@@ -118,7 +118,7 @@ edagit provider                                            # 查看配置状态�
 edagit explain d61ff64 HEAD --project projects/edagit_test
 ```
 
-未设置 Key 或切换至不可用模型时，工具自动平滑降级为内置确定性工程规则引擎，核心 Diff / 门禁 / 回滚功能 100% 离线可用。实测记录见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md#二多模型兼容性验证记录按赛事评分说明准备)。
+未设置 Key 或切换至不可用模型时，工具自动平滑降级为内置确定性工程规则引擎，核心 Diff / 门禁 / 回滚功能 100% 离线可用。目前已完成 **5 家主流模型厂商（DeepSeek / 阿里云通义千问 / Moonshot Kimi / 智谱 GLM / OpenAI）** 同一真实任务的实机验证，完整记录见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md#二多模型兼容性验证记录按赛事评分说明准备)。
 
 ---
 
