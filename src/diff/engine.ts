@@ -71,6 +71,11 @@ const DOWNGRADE_LOWER_IS_LOOSER_KEYS = [
   'minviadrill',
   'minannularring',
   'copperclearance',
+  'diffpairminwidth',
+  'diffpairminspacing',
+  'holeclearance',
+  'creepagedistance',
+  'planethermal',
 ];
 
 function isRuleDowngraded(
@@ -105,10 +110,21 @@ export function diffCircuits(
       componentChanges.push({ designator, kind: 'removed', before: b, changes: [] });
     } else if (b && t) {
       const changes: FieldChange[] = [];
-      const trackedFields = ['value', 'footprint', 'lcscPart', 'module'] as const;
+      const trackedFields = [
+        'value',
+        'footprint',
+        'lcscPart',
+        'module',
+        'dnp',
+        'addIntoBom',
+        'convertToPcb',
+        'locked',
+      ] as const;
       for (const field of trackedFields) {
-        if ((b[field] ?? '') !== (t[field] ?? '')) {
-          changes.push({ field, before: b[field], after: t[field] });
+        const bv = b[field];
+        const tv = t[field];
+        if ((bv ?? '') !== (tv ?? '')) {
+          changes.push({ field, before: bv, after: tv });
         }
       }
       // Report significant physical move (> 0.5 units) on schematic or PCB
@@ -129,12 +145,13 @@ export function diffCircuits(
         b.pcb &&
         t.pcb &&
         (Math.hypot(t.pcb.x - b.pcb.x, t.pcb.y - b.pcb.y) > 0.5 ||
-          (b.pcb.angle ?? 0) !== (t.pcb.angle ?? 0))
+          (b.pcb.angle ?? 0) !== (t.pcb.angle ?? 0) ||
+          (b.pcb.layerId ?? 1) !== (t.pcb.layerId ?? 1))
       ) {
         changes.push({
           field: 'pcbPlacement',
-          before: { x: b.pcb.x, y: b.pcb.y, angle: b.pcb.angle ?? 0 },
-          after: { x: t.pcb.x, y: t.pcb.y, angle: t.pcb.angle ?? 0 },
+          before: { x: b.pcb.x, y: b.pcb.y, angle: b.pcb.angle ?? 0, layerId: b.pcb.layerId ?? 1 },
+          after: { x: t.pcb.x, y: t.pcb.y, angle: t.pcb.angle ?? 0, layerId: t.pcb.layerId ?? 1 },
         });
       }
       if (changes.length > 0) {
@@ -228,7 +245,16 @@ export function diffCircuits(
     const t = target.pcb.vias.get(id);
     if (!b && t) viaChanges.push({ recordId: id, kind: 'added', after: t });
     else if (b && !t) viaChanges.push({ recordId: id, kind: 'removed', before: b });
-    else if (b && t && (b.x !== t.x || b.y !== t.y || b.diameter !== t.diameter)) {
+    else if (
+      b &&
+      t &&
+      (b.x !== t.x ||
+        b.y !== t.y ||
+        b.diameter !== t.diameter ||
+        b.holeDiameter !== t.holeDiameter ||
+        b.startLayer !== t.startLayer ||
+        b.endLayer !== t.endLayer)
+    ) {
       viaChanges.push({ recordId: id, kind: 'modified', before: b, after: t });
     }
   }
@@ -239,6 +265,20 @@ export function diffCircuits(
   const cutoutChanges = diffMapByJson(base.pcb.cutouts, target.pcb.cutouts);
   const silkChanges = diffMapByJson(base.pcb.silks, target.pcb.silks);
   const teardropChanges = diffMapByJson(base.pcb.teardrops, target.pcb.teardrops);
+
+  const layerBaseMap = new Map<string, typeof base.pcb.layers extends Map<number, infer V> ? V : never>();
+  for (const [k, v] of base.pcb.layers.entries()) layerBaseMap.set(String(k), v);
+  const layerTargetMap = new Map<string, typeof target.pcb.layers extends Map<number, infer V> ? V : never>();
+  for (const [k, v] of target.pcb.layers.entries()) layerTargetMap.set(String(k), v);
+  const layerChanges = diffMapByJson(layerBaseMap, layerTargetMap);
+
+  const stackupBaseMap = new Map<string, typeof base.pcb.stackup extends Map<number, infer V> ? V : never>();
+  for (const [k, v] of base.pcb.stackup.entries()) stackupBaseMap.set(String(k), v);
+  const stackupTargetMap = new Map<string, typeof target.pcb.stackup extends Map<number, infer V> ? V : never>();
+  for (const [k, v] of target.pcb.stackup.entries()) stackupTargetMap.set(String(k), v);
+  const stackupChanges = diffMapByJson(stackupBaseMap, stackupTargetMap);
+
+  const panelChanges = diffMapByJson(base.panel.files, target.panel.files);
 
   return {
     baseLabel: labels?.baseLabel ?? base.rootDir,
@@ -256,7 +296,10 @@ export function diffCircuits(
       cutouts: cutoutChanges,
       silks: silkChanges,
       teardrops: teardropChanges,
+      layers: layerChanges,
+      stackup: stackupChanges,
     },
+    panel: panelChanges,
     summary: {
       componentsAdded: componentChanges.filter((c) => c.kind === 'added').length,
       componentsRemoved: componentChanges.filter((c) => c.kind === 'removed').length,
@@ -283,6 +326,9 @@ export function diffCircuits(
       pcbCutoutsChanged: cutoutChanges.length,
       pcbSilksChanged: silkChanges.length,
       pcbTeardropsChanged: teardropChanges.length,
+      pcbLayersChanged: layerChanges.length,
+      pcbStackupChanged: stackupChanges.length,
+      panelChanged: panelChanges.length,
     },
   };
 }

@@ -39,9 +39,15 @@ function createEmptyIR(label: string): CircuitIR {
       silks: new Map(),
       teardrops: new Map(),
       footprints: new Map(),
+      layers: new Map(),
+      stackup: new Map(),
+      boards: [],
     },
     schematic: {
       wires: new Map(),
+    },
+    panel: {
+      files: new Map(),
     },
     files: new Map(),
     diagnostics: [],
@@ -308,6 +314,23 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
         const undos = listUndoHistory(absProject);
         const policy = loadOptionalPolicy();
         const cli = detectEasyEdaCli();
+        const boards: string[] = [];
+        const walkBoards = (dir: string) => {
+          try {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (ent.name === '.git' || ent.name === 'node_modules' || ent.name === '.edagit') continue;
+              const full = path.join(dir, ent.name);
+              if (ent.isDirectory()) walkBoards(full);
+              else if (ent.name.endsWith('.epcb2')) {
+                boards.push(path.relative(absProject, full).replace(/\\/g, '/'));
+              }
+            }
+          } catch {
+            // ignore
+          }
+        };
+        walkBoards(absProject);
+        boards.sort();
         sendJson(res, 200, {
           projectName: path.basename(absProject),
           projectDir: absProject,
@@ -316,6 +339,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           commits,
           checkpoints: tree.checkpoints,
           undos,
+          boards,
           hasPolicy: Boolean(policy),
           lockedModules: policy?.lockedModules ?? [],
           easyedaCli: cli,
@@ -323,10 +347,11 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
         return;
       }
 
-      // GET /api/diff?base=HEAD&target=WORKTREE
+      // GET /api/diff?base=HEAD&target=WORKTREE&board=pcb/PCB1.epcb2
       if (req.method === 'GET' && pathname === '/api/diff') {
         const baseSpec = url.searchParams.get('base') || 'HEAD';
         const targetSpec = url.searchParams.get('target') || 'WORKTREE';
+        const boardParam = url.searchParams.get('board') || undefined;
         const resolvedTargetSpec = targetSpec === 'WORKTREE' ? absProject : targetSpec;
 
         let baseSnap: ReturnType<typeof resolveSnapshot> | undefined;
@@ -361,7 +386,9 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
                 targetRefLabel: targetSpec,
               })
             : undefined;
-          const { svg, viewBox } = renderRealPcbSvg(baseIR, targetIR, diff);
+          const { svg, viewBox } = renderRealPcbSvg(baseIR, targetIR, diff, {
+            boardFile: boardParam,
+          });
           const schRender = renderRealSchematicSvg(baseIR, targetIR, diff);
 
           sendJson(res, 200, {
@@ -406,6 +433,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           components: Array.isArray(body.components) ? body.components.map(String) : undefined,
           nets: Array.isArray(body.nets) ? body.nets.map(String) : undefined,
           rules: Boolean(body.rules),
+          domain: body.domain === 'sch' || body.domain === 'pcb' ? body.domain : 'all',
         };
         const baseSnap = resolveSnapshot(baseSpec, absProject);
         try {

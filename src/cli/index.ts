@@ -241,6 +241,7 @@ program
   .option('--components <list>', 'Comma-separated designators to rollback (e.g. U1,R3)')
   .option('--nets <list>', 'Comma-separated net names to rollback (e.g. NRST,VCC_3V3)')
   .option('--rules', 'Also rollback downgraded/changed .ecfg design rules')
+  .option('--domain <domain>', 'Rollback domain: all, sch, or pcb', 'all')
   .option('--dry-run', 'Preview rollback without writing files')
   .option('--json', 'Output JSON summary')
   .action(
@@ -253,6 +254,7 @@ program
         components?: string;
         nets?: string;
         rules?: boolean;
+        domain?: string;
         dryRun?: boolean;
         json?: boolean;
       },
@@ -285,6 +287,7 @@ program
                 .filter(Boolean)
             : undefined,
           rules: opts.rules,
+          domain: opts.domain === 'sch' || opts.domain === 'pcb' ? opts.domain : 'all',
         };
 
         const baseIR = parseEprj3Directory(baseSnap.dir);

@@ -86,6 +86,9 @@ export function performScopedRollback(
   const dryRun = options?.dryRun ?? false;
   const recordUndo = options?.recordUndo ?? true;
   const policy = options?.policy;
+  const domain = scope.domain ?? 'all';
+  const allowSch = domain === 'all' || domain === 'sch';
+  const allowPcb = domain === 'all' || domain === 'pcb';
 
   const targetDesignators = new Set<string>(scope.components ?? []);
   const targetNetNames = new Set<string>(scope.nets ?? []);
@@ -110,6 +113,10 @@ export function performScopedRollback(
   const restoredRules: string[] = [];
 
   const queueOp = (filePath: string, op: SectionPatchOp) => {
+    const isSchFile = filePath.endsWith('.esch2');
+    const isPcbFile = filePath.endsWith('.epcb2');
+    if (isSchFile && !allowSch) return;
+    if (isPcbFile && !allowPcb) return;
     const list = opsByFile.get(filePath) ?? [];
     list.push(op);
     opsByFile.set(filePath, list);
@@ -130,29 +137,36 @@ export function performScopedRollback(
     const tRec = tComp ? tSec?.activeRecords.get(tComp.recordId) : undefined;
 
     let compTouched = false;
+    const fileAllowed =
+      (!bComp || !tComp || bComp.filePath === tComp.filePath) &&
+      ((filePath.endsWith('.esch2') && allowSch) ||
+        (filePath.endsWith('.epcb2') && allowPcb) ||
+        (!filePath.endsWith('.esch2') && !filePath.endsWith('.epcb2')));
 
-    if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
-      queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
-      compTouched = true;
-    } else if (!bRec && tRec) {
-      queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
-      compTouched = true;
-    }
+    if (fileAllowed) {
+      if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
+        queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
+        compTouched = true;
+      } else if (!bRec && tRec) {
+        queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
+        compTouched = true;
+      }
 
-    // Also reconcile child ATTR records belonging to this component
-    const allAttrIds = new Set<string>([
-      ...(bComp?.attrRecordIds ?? []),
-      ...(tComp?.attrRecordIds ?? []),
-    ]);
-    for (const attrId of allAttrIds) {
-      const bAttr = bSec?.activeRecords.get(attrId);
-      const tAttr = tSec?.activeRecords.get(attrId);
-      if (bAttr && (!tAttr || JSON.stringify(bAttr.payload) !== JSON.stringify(tAttr.payload))) {
-        queueOp(filePath, { sectionIndex, baseRec: bAttr, targetRec: tAttr });
-        compTouched = true;
-      } else if (!bAttr && tAttr) {
-        queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tAttr });
-        compTouched = true;
+      // Also reconcile child ATTR records belonging to this component
+      const allAttrIds = new Set<string>([
+        ...(bComp?.attrRecordIds ?? []),
+        ...(tComp?.attrRecordIds ?? []),
+      ]);
+      for (const attrId of allAttrIds) {
+        const bAttr = bSec?.activeRecords.get(attrId);
+        const tAttr = tSec?.activeRecords.get(attrId);
+        if (bAttr && (!tAttr || JSON.stringify(bAttr.payload) !== JSON.stringify(tAttr.payload))) {
+          queueOp(filePath, { sectionIndex, baseRec: bAttr, targetRec: tAttr });
+          compTouched = true;
+        } else if (!bAttr && tAttr) {
+          queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tAttr });
+          compTouched = true;
+        }
       }
     }
 
@@ -160,9 +174,9 @@ export function performScopedRollback(
       restoredComponents.push(designator);
     }
 
-    // 1b. Also rollback PCB placement record in .epcb2 if component moved/rotated/added/removed on PCB
+    // 1b. Also rollback PCB placement record in .epcb2 if component moved/rotated/flipped/added/removed on PCB
     const pcbFile = bComp?.pcb?.filePath ?? tComp?.pcb?.filePath;
-    if (pcbFile && pcbFile !== filePath) {
+    if (allowPcb && pcbFile && (pcbFile !== filePath || bComp?.filePath !== tComp?.filePath)) {
       const pcbSecIdx = tComp?.pcb?.sectionIndex ?? bComp?.pcb?.sectionIndex ?? 0;
       const bPcbSec = base.files.get(pcbFile)?.sections[bComp?.pcb?.sectionIndex ?? pcbSecIdx];
       const tPcbSec = target.files.get(pcbFile)?.sections[pcbSecIdx];
@@ -226,26 +240,34 @@ export function performScopedRollback(
     const tNet = target.nets.get(netName);
     const filePath = bNet?.filePath ?? tNet?.filePath;
     if (filePath) {
-      const sectionIndex = tNet?.sectionIndex ?? bNet?.sectionIndex ?? 0;
-      const bSec = base.files.get(filePath)?.sections[bNet?.sectionIndex ?? sectionIndex];
-      const tSec = target.files.get(filePath)?.sections[sectionIndex];
+      const netFileAllowed =
+        (filePath.endsWith('.esch2') && allowSch) ||
+        (filePath.endsWith('.epcb2') && allowPcb) ||
+        (!filePath.endsWith('.esch2') && !filePath.endsWith('.epcb2'));
+      if (netFileAllowed) {
+        const sectionIndex = tNet?.sectionIndex ?? bNet?.sectionIndex ?? 0;
+        const bSec = base.files.get(filePath)?.sections[bNet?.sectionIndex ?? sectionIndex];
+        const tSec = target.files.get(filePath)?.sections[sectionIndex];
 
-      const bRec = bNet ? bSec?.activeRecords.get(bNet.recordId) : undefined;
-      const tRec = tNet ? tSec?.activeRecords.get(tNet.recordId) : undefined;
+        const bRec = bNet ? bSec?.activeRecords.get(bNet.recordId) : undefined;
+        const tRec = tNet ? tSec?.activeRecords.get(tNet.recordId) : undefined;
 
-      if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
-        queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
-        netTouched = true;
-      } else if (!bRec && tRec) {
-        queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
-        netTouched = true;
+        if (bRec && (!tRec || JSON.stringify(bRec.payload) !== JSON.stringify(tRec.payload))) {
+          queueOp(filePath, { sectionIndex, baseRec: bRec, targetRec: tRec });
+          netTouched = true;
+        } else if (!bRec && tRec) {
+          queueOp(filePath, { sectionIndex, baseRec: undefined, targetRec: tRec });
+          netTouched = true;
+        }
       }
     }
 
-    if (reconcilePcbNetMap(base.pcb.tracks, target.pcb.tracks, netName)) netTouched = true;
-    if (reconcilePcbNetMap(base.pcb.vias, target.pcb.vias, netName)) netTouched = true;
-    if (reconcilePcbNetMap(base.pcb.pours, target.pcb.pours, netName)) netTouched = true;
-    if (reconcilePcbNetMap(base.pcb.teardrops, target.pcb.teardrops, netName)) netTouched = true;
+    if (allowPcb) {
+      if (reconcilePcbNetMap(base.pcb.tracks, target.pcb.tracks, netName)) netTouched = true;
+      if (reconcilePcbNetMap(base.pcb.vias, target.pcb.vias, netName)) netTouched = true;
+      if (reconcilePcbNetMap(base.pcb.pours, target.pcb.pours, netName)) netTouched = true;
+      if (reconcilePcbNetMap(base.pcb.teardrops, target.pcb.teardrops, netName)) netTouched = true;
+    }
 
     if (netTouched && !restoredNets.includes(netName)) {
       restoredNets.push(netName);
@@ -461,6 +483,10 @@ export function undoLastRollback(
   const preRollbackIR = parseEprj3Directory(backupDir);
   const currentIR = parseEprj3Directory(absTarget);
 
+  const onlyPcb = entry.touchedFiles.length > 0 && entry.touchedFiles.every((f) => f.endsWith('.epcb2'));
+  const onlySch = entry.touchedFiles.length > 0 && entry.touchedFiles.every((f) => f.endsWith('.esch2'));
+  const undoDomain: RollbackScope['domain'] = onlyPcb ? 'pcb' : onlySch ? 'sch' : 'all';
+
   const res = performScopedRollback(
     preRollbackIR,
     currentIR,
@@ -468,6 +494,7 @@ export function undoLastRollback(
       components: entry.restoredComponents,
       nets: entry.restoredNets,
       rules: entry.restoredRules.length > 0,
+      domain: undoDomain,
     },
     { dryRun, recordUndo: false },
   );

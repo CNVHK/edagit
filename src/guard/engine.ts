@@ -100,6 +100,87 @@ export function evaluateGuard(
         });
       }
     }
+
+    // Decoupling capacitor removed check
+    if (
+      policy.checks.checkDecouplingRemoved !== false &&
+      change.kind === 'removed' &&
+      /^C\d+/i.test(change.designator)
+    ) {
+      const powerNets = new Set<string>();
+      for (const [netName, netEnt] of base.nets.entries()) {
+        if (!/^(gnd|agnd|dgnd|pgnd|\+?3v3|\+?5v|\+?12v|vcc|vdd|vbus)/i.test(netName)) continue;
+        if (netEnt.pins.some((p) => p.startsWith(`${change.designator}.`))) {
+          powerNets.add(netName);
+        }
+      }
+      if (powerNets.size > 0) {
+        violations.push({
+          ruleId: 'decoupling-removed',
+          severity: 'error',
+          entityType: 'component',
+          entityId: change.designator,
+          module: modName,
+          message: `Decoupling capacitor ${change.designator} (${change.before?.value ?? ''}) connected to power net(s) [${[...powerNets].join(', ')}] was removed.`,
+          suggestedRollback: `edagit rollback ${baseLabel} --components ${change.designator}`,
+        });
+      }
+    }
+
+    // Footprint changed warning
+    if (
+      policy.checks.checkFootprintChange !== false &&
+      change.kind === 'modified' &&
+      change.changes.some((ch) => ch.field === 'footprint')
+    ) {
+      const fpCh = change.changes.find((ch) => ch.field === 'footprint')!;
+      violations.push({
+        ruleId: 'footprint-changed',
+        severity: 'warning',
+        entityType: 'component',
+        entityId: change.designator,
+        module: modName,
+        message: `Component ${change.designator} footprint changed: ${String(fpCh.before ?? 'none')} -> ${String(fpCh.after ?? 'none')}.`,
+      });
+    }
+
+    // PCB layer flip (Top <-> Bottom) warning
+    if (policy.checks.checkLayerFlip !== false && change.kind === 'modified') {
+      const plcCh = change.changes.find((ch) => ch.field === 'pcbPlacement');
+      if (plcCh && typeof plcCh.before === 'object' && plcCh.before && typeof plcCh.after === 'object' && plcCh.after) {
+        const bLayer = (plcCh.before as { layerId?: number }).layerId ?? 1;
+        const aLayer = (plcCh.after as { layerId?: number }).layerId ?? 1;
+        if (bLayer !== aLayer) {
+          violations.push({
+            ruleId: 'layer-flip',
+            severity: 'warning',
+            entityType: 'component',
+            entityId: change.designator,
+            module: modName,
+            message: `Component ${change.designator} flipped PCB layer: ${bLayer} -> ${aLayer} (may change single-sided SMT to double-sided).`,
+          });
+        }
+      }
+    }
+
+    // Value changed while LCSC part number remained identical
+    if (
+      policy.checks.checkBomValuePartSync !== false &&
+      change.kind === 'modified' &&
+      change.changes.some((ch) => ch.field === 'value') &&
+      change.before?.lcscPart &&
+      change.after?.lcscPart &&
+      change.before.lcscPart === change.after.lcscPart
+    ) {
+      violations.push({
+        ruleId: 'bom-value-part-mismatch',
+        severity: 'warning',
+        entityType: 'component',
+        entityId: change.designator,
+        module: modName,
+        message: `Component ${change.designator} value changed (${change.before.value} -> ${change.after.value}) but LCSC part remained ${change.after.lcscPart}.`,
+      });
+    }
   }
 
   // 2. Net checks: scope + dangling nets / unexpected disconnect
@@ -157,6 +238,23 @@ export function evaluateGuard(
           suggestedRollback: `edagit rollback ${baseLabel} --rules`,
         });
       }
+    }
+  }
+
+  // 3b. Physical stackup / copper layer count change check
+  if (policy.checks.checkStackupChange !== false) {
+    const copperRuleCh = diff.rules.find((r) => r.key === 'pcb.copperLayers');
+    if (diff.summary.pcbStackupChanged > 0 || copperRuleCh) {
+      violations.push({
+        ruleId: 'stackup-changed',
+        severity: 'error',
+        entityType: 'rule',
+        entityId: 'pcb.stackup',
+        message: `PCB physical stackup changed (${diff.summary.pcbStackupChanged} LAYER_PHYS change(s)${
+          copperRuleCh ? `, copperLayers ${String(copperRuleCh.before?.value ?? '?')} -> ${String(copperRuleCh.after?.value ?? '?')}` : ''
+        }). Impedance calculations may be invalidated.`,
+        suggestedRollback: `edagit rollback ${baseLabel} --rules`,
+      });
     }
   }
 

@@ -108,7 +108,7 @@ describe('edagit MVP Acceptance Suite (TC-01 ~ TC-04)', () => {
 
     const report = evaluateGuard(baseIR, targetIR, POLICY);
     expect(report.passed).toBe(true);
-    expect(report.violations).toHaveLength(0);
+    expect(report.violations.filter((v) => v.severity === 'error')).toHaveLength(0);
   });
 
   it('TC-02: blocks out-of-scope MCU modification and silent rule downgrade', () => {

@@ -7,11 +7,14 @@ import type {
   FootprintPadDef,
   FootprintPolylineDef,
   NetEntity,
+  PanelFileSummary,
   ParseDiagnostic,
   PcbFootprintDef,
   PcbGeometry,
+  PcbLayerEntity,
   PcbOutlineEntity,
   PcbPolygonRegionEntity,
+  PcbStackupLayerEntity,
   SchematicGeometry,
   V3LogRecord,
 } from '../types.js';
@@ -94,6 +97,16 @@ function walkDir(dir: string, baseDir: string, out: string[] = []): string[] {
   return out;
 }
 
+function asBoolean(val: unknown): boolean | undefined {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const low = val.trim().toLowerCase();
+    if (low === 'true' || low === 'yes' || low === '1') return true;
+    if (low === 'false' || low === 'no' || low === '0') return false;
+  }
+  return undefined;
+}
+
 function asString(val: unknown): string | undefined {
   return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
 }
@@ -155,6 +168,15 @@ function isNonBomSymbol(
   return false;
 }
 
+function firstContentEntry(obj: unknown): Record<string, unknown> | undefined {
+  if (typeof obj !== 'object' || obj === null) return undefined;
+  const content = (obj as Record<string, unknown>).content;
+  if (Array.isArray(content) && content.length > 0 && typeof content[0] === 'object' && content[0] !== null) {
+    return content[0] as Record<string, unknown>;
+  }
+  return undefined;
+}
+
 function extractPcbRuleNumericSummary(
   ruleKey: string,
   payload: Record<string, unknown>,
@@ -165,6 +187,17 @@ function extractPcbRuleNumericSummary(
   if (typeof ctx !== 'object' || ctx === null) return;
   const ctxObj = ctx as Record<string, unknown>;
   const unit = asString(ctxObj.unit) ?? 'mil';
+
+  const setNumRule = (key: string, value: number | undefined, ruleUnit = unit) => {
+    if (value !== undefined && Number.isFinite(value)) {
+      rules.set(key, {
+        key,
+        value: Number(value.toFixed(4)),
+        unit: ruleUnit,
+        filePath: relPath,
+      });
+    }
+  };
 
   // Safe clearance matrix: extract minimum numeric clearance
   if (ruleKey === 'SAFE:copperThickness1oz' && Array.isArray(ctxObj.safeSpacing)) {
@@ -181,38 +214,70 @@ function extractPcbRuleNumericSummary(
       }
     }
     if (Number.isFinite(minVal)) {
-      rules.set('pcb.minClearance', {
-        key: 'pcb.minClearance',
-        value: Number(minVal.toFixed(4)),
-        unit,
-        filePath: relPath,
-      });
+      setNumRule('pcb.minClearance', minVal);
     }
   }
 
-  // Track width rule
+  // Track width rule (EasyEDA Pro 4.x nests under track.content[0].stroMin)
   if (ruleKey === 'TRACK:copperThickness1oz') {
-    const minWidth = asNumber(ctxObj.min) ?? asNumber(ctxObj.minTrackWidth);
-    if (minWidth !== undefined) {
-      rules.set('pcb.minTrackWidth', {
-        key: 'pcb.minTrackWidth',
-        value: Number(minWidth.toFixed(4)),
-        unit,
-        filePath: relPath,
-      });
+    const first = firstContentEntry(ctxObj.track);
+    const minWidth =
+      (first ? asNumber(first.stroMin) : undefined) ??
+      asNumber(ctxObj.min) ??
+      asNumber(ctxObj.minTrackWidth);
+    setNumRule('pcb.minTrackWidth', minWidth);
+  }
+
+  // Via size rule (EasyEDA Pro 4.x uses minRadius / minInner)
+  if (ruleKey === 'RADIUS:viaSize') {
+    const minDia = asNumber(ctxObj.minRadius) ?? asNumber(ctxObj.minDiameter) ?? asNumber(ctxObj.min);
+    setNumRule('pcb.minViaDiameter', minDia);
+    setNumRule('pcb.minViaDrill', asNumber(ctxObj.minInner));
+  }
+
+  // Differential pair rule
+  if (ruleKey === 'DIFFER_ENTAIL:differentialPair') {
+    const widthEntry = firstContentEntry(ctxObj.stroWidth);
+    const spacingEntry = firstContentEntry(ctxObj.spacing);
+    if (widthEntry) setNumRule('pcb.diffPairMinWidth', asNumber(widthEntry.stroMin));
+    if (spacingEntry) setNumRule('pcb.diffPairMinSpacing', asNumber(spacingEntry.spacMin));
+    setNumRule(
+      'pcb.diffPairLengthTolerance',
+      asNumber(ctxObj.differPairLenTolerMax),
+      asString(ctxObj.toleranceUnit) ?? unit,
+    );
+  }
+
+  // Other clearances (hole/device clearance)
+  if (ruleKey === 'OTHER:otherClearance') {
+    setNumRule('pcb.holeClearance', asNumber(ctxObj.holeClearance));
+    setNumRule('pcb.deviceClearance', asNumber(ctxObj.deviceClearance));
+  }
+
+  // Creepage distance
+  if (ruleKey === 'CREEPAGE:creepage') {
+    setNumRule('pcb.creepageDistance', asNumber(ctxObj.creepageDistance));
+  }
+
+  // Net length tolerance
+  if (ruleKey === 'NET_LENGTH_TOLERANCE:netLengthTolerance') {
+    setNumRule('pcb.netLengthTolerance', asNumber(ctxObj.netLengthTolerance));
+  }
+
+  // Blind/buried via rule count
+  if (ruleKey === 'BLIND:blindVia') {
+    const blinds = ctxObj.blinds as { content?: unknown } | undefined;
+    if (Array.isArray(blinds?.content)) {
+      setNumRule('pcb.blindViaCount', blinds.content.length, 'count');
     }
   }
 
-  // Via size rule
-  if (ruleKey === 'RADIUS:viaSize') {
-    const minDia = asNumber(ctxObj.minDiameter) ?? asNumber(ctxObj.min);
-    if (minDia !== undefined) {
-      rules.set('pcb.minViaDiameter', {
-        key: 'pcb.minViaDiameter',
-        value: Number(minDia.toFixed(4)),
-        unit,
-        filePath: relPath,
-      });
+  // Inner plane thermal relief spoke width & clearance
+  if (ruleKey === 'PLANE:innerPlane') {
+    const padEntry = firstContentEntry(ctxObj.mulPad);
+    if (padEntry) {
+      setNumRule('pcb.planeThermalSpokeWidth', asNumber(padEntry.spoWidth));
+      setNumRule('pcb.planeThermalClearance', asNumber(padEntry.spoSpac));
     }
   }
 }
@@ -367,9 +432,15 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     silks: new Map(),
     teardrops: new Map(),
     footprints: new Map(),
+    layers: new Map(),
+    stackup: new Map(),
+    boards: [],
   };
   const schematic: SchematicGeometry = {
     wires: new Map(),
+  };
+  const panel = {
+    files: new Map<string, PanelFileSummary>(),
   };
   const files = new Map<string, ReturnType<typeof parseV3Log>['state']>();
   const deviceLib = new Map<string, DeviceLibraryMeta>();
@@ -391,6 +462,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       rules,
       pcb,
       schematic,
+      panel,
       files,
       diagnostics,
     };
@@ -403,9 +475,11 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     : path.basename(absRoot);
 
   // Parse all .esch2 first, then .epcb2 (so PCB physical coords & PAD_NET netlist enrich schematic components)
+  const pcbFiles = allFiles.filter((f) => f.endsWith('.epcb2')).sort();
+  pcb.boards.push(...pcbFiles);
   const v3Files = [
     ...allFiles.filter((f) => f.endsWith('.esch2')).sort(),
-    ...allFiles.filter((f) => f.endsWith('.epcb2')).sort(),
+    ...pcbFiles,
   ];
 
   // Pass 1: parse V3 logs & index embedded DEVICE library metadata
@@ -611,16 +685,29 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         }
 
         const directDesignator = asString(p.designator);
+
+        // Filter out empty ghost COMPONENT records left behind after deletion in EasyEDA Pro
+        if (
+          asNumber(p.x) === undefined &&
+          asNumber(p.y) === undefined &&
+          !asString(p.partId) &&
+          !directDesignator &&
+          !attrValues.has('Designator')
+        ) {
+          continue;
+        }
+
         if (isNonBomSymbol(record, attrValues, Boolean(directDesignator))) {
           if (schPageConn) {
             const symUuid = attrValues.get('Symbol');
             const symPins = symUuid ? symbolLib.get(symUuid) : undefined;
-            const flagName = attrValues.get('Name') ?? asString(p.name);
+            const flagName =
+              attrValues.get('Global Net Name') ?? attrValues.get('Name') ?? asString(p.name);
             const cx = asNumber(p.x);
             const cy = asNumber(p.y);
             if (symPins && symPins.length > 0 && flagName && cx !== undefined && cy !== undefined) {
               const rot = asNumber(p.rotation) ?? asNumber(p.angle) ?? 0;
-              const mirror = Boolean(p.mirror) || Boolean(p.mirrorX);
+              const mirror = Boolean(p.mirror) || Boolean(p.mirrorX) || Boolean(p.isMirror);
               for (const pin of symPins) {
                 const pt = transformSchPin(pin, cx, cy, rot, mirror);
                 schPageConn.flags.push({ netName: flagName, x: pt.x, y: pt.y });
@@ -645,7 +732,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           const cy = asNumber(p.y);
           if (symPins && symPins.length > 0 && cx !== undefined && cy !== undefined) {
             const rot = asNumber(p.rotation) ?? asNumber(p.angle) ?? 0;
-            const mirror = Boolean(p.mirror) || Boolean(p.mirrorX);
+            const mirror = Boolean(p.mirror) || Boolean(p.mirrorX) || Boolean(p.isMirror);
             for (const pin of symPins) {
               const pt = transformSchPin(pin, cx, cy, rot, mirror);
               schPageConn.pins.push({ pinId: `${designator}.${pin.num}`, x: pt.x, y: pt.y });
@@ -684,6 +771,20 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           devMeta?.lcscPart ??
           existing?.lcscPart;
         const mod = asString(p.module) ?? attrValues.get('Module') ?? existing?.module;
+        const dnp =
+          asBoolean(p.dnp) ??
+          asBoolean(attrValues.get('DNP')) ??
+          asBoolean(attrValues.get('Do Not Place')) ??
+          existing?.dnp;
+        const addIntoBom =
+          asBoolean(p.addIntoBom) ??
+          asBoolean(attrValues.get('Add into BOM')) ??
+          existing?.addIntoBom;
+        const convertToPcb =
+          asBoolean(p.convertToPcb) ??
+          asBoolean(attrValues.get('Convert to PCB')) ??
+          existing?.convertToPcb;
+        const locked = asBoolean(p.locked) ?? existing?.locked;
 
         // If already extracted from SCH_PAGE and now seeing PCB, preserve SCH recordId/attrs for schematic rollback,
         // while attaching PCB placement and enriching missing metadata
@@ -713,6 +814,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             value: existing.value || value,
             footprint: existing.footprint ?? footprint,
             lcscPart: existing.lcscPart ?? lcscPart,
+            dnp,
+            addIntoBom,
+            convertToPcb,
+            locked,
             pcb: pcbPlacement,
           });
         } else {
@@ -724,6 +829,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             value,
             footprint,
             lcscPart,
+            dnp,
+            addIntoBom,
+            convertToPcb,
+            locked,
             module: mod,
             sheet: asString(p.sheet) ?? existing?.sheet ?? sheet,
             inSchematic: isSch || Boolean(existing?.inSchematic),
@@ -757,11 +866,19 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             set.add(`${des}.${padNum}`);
             padNetPins.set(padNet, set);
           }
-        } else if (recordType === 'NET' || recordType === 'NETLABEL') {
+        } else if (recordType === 'NET' || recordType === 'NETLABEL' || recordType === 'NETPORT' || recordType === 'NETFLAG') {
           const idParts = parseJsonArrayId(record.meta.id);
           const netNameFromArray = idParts && idParts[0] === 'NET' ? asString(idParts[1]) : undefined;
           const name = asString(p.name) ?? asString(p.net) ?? asString(p.text) ?? netNameFromArray;
           if (!name) continue; // Ignore empty placeholder net `["NET",""]`
+
+          if (schPageConn && (recordType === 'NETPORT' || recordType === 'NETFLAG')) {
+            const nx = asNumber(p.x);
+            const ny = asNumber(p.y);
+            if (nx !== undefined && ny !== undefined) {
+              schPageConn.flags.push({ netName: name, x: nx, y: ny });
+            }
+          }
 
           const pins = Array.isArray(p.pins)
             ? p.pins.filter((item): item is string => typeof item === 'string').sort()
@@ -850,6 +967,40 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
               filePath: relPath,
             });
           }
+        } else if (sec.docType === 'PCB' && recordType === 'LAYER') {
+          const idParts = parseJsonArrayId(record.meta.id);
+          const layerId =
+            asNumber(p.layerId) ??
+            (idParts && idParts[0] === 'LAYER' ? Number(idParts[1]) : undefined);
+          if (layerId !== undefined && Number.isFinite(layerId)) {
+            const entity: PcbLayerEntity = {
+              layerId,
+              layerType: asString(p.layerType) ?? '',
+              layerName: asString(p.layerName) ?? `Layer ${layerId}`,
+              use: Boolean(p.use),
+              locked: Boolean(p.locked),
+              color: asString(p.activeColor),
+              filePath: relPath,
+            };
+            pcb.layers.set(layerId, entity);
+          }
+        } else if (sec.docType === 'PCB' && recordType === 'LAYER_PHYS') {
+          const idParts = parseJsonArrayId(record.meta.id);
+          const layerId =
+            asNumber(p.layerId) ??
+            (idParts && idParts[0] === 'LAYER_PHYS' ? Number(idParts[1]) : undefined);
+          if (layerId !== undefined && Number.isFinite(layerId)) {
+            const entity: PcbStackupLayerEntity = {
+              layerId,
+              material: asString(p.material),
+              thicknessMil: asNumber(p.thickness) ?? 0,
+              permittivity: asNumber(p.permittivity),
+              lossTangent: asNumber(p.lossTangent),
+              zIndex: asNumber(p.zIndex) ?? 0,
+              filePath: relPath,
+            };
+            pcb.stackup.set(layerId, entity);
+          }
         } else if (sec.docType === 'PCB' && recordType === 'VIA') {
           const vx = asNumber(p.x) ?? asNumber(p.centerX);
           const vy = asNumber(p.y) ?? asNumber(p.centerY);
@@ -862,6 +1013,8 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
               diameter: asNumber(p.diameter) ?? asNumber(p.outerDiameter) ?? asNumber(p.size) ?? 24,
               holeDiameter: asNumber(p.holeDiameter) ?? asNumber(p.innerDiameter) ?? asNumber(p.holeSize),
               viaType: asString(p.viaType),
+              startLayer: asNumber(p.startLayer) ?? asNumber(p.fromLayer),
+              endLayer: asNumber(p.endLayer) ?? asNumber(p.toLayer),
               netName: asString(p.netName) ?? asString(p.net),
               filePath: relPath,
             });
@@ -1253,6 +1406,66 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     }
   }
 
+  // Derive copper layer count & total physical thickness summary rules from LAYER / LAYER_PHYS
+  if (pcb.layers.size > 0) {
+    const activeCopperLayers = [...pcb.layers.values()].filter(
+      (l) =>
+        l.use &&
+        (l.layerType === 'TOP' ||
+          l.layerType === 'BOTTOM' ||
+          l.layerType === 'SIGNAL' ||
+          l.layerType === 'PLANE' ||
+          l.layerType === 'INNER'),
+    );
+    if (activeCopperLayers.length > 0) {
+      rules.set('pcb.copperLayers', {
+        key: 'pcb.copperLayers',
+        value: activeCopperLayers.length,
+        unit: 'layers',
+        filePath: activeCopperLayers[0]!.filePath,
+      });
+    }
+  }
+  if (pcb.stackup.size > 0) {
+    const totalMil = [...pcb.stackup.values()].reduce((acc, s) => acc + s.thicknessMil, 0);
+    const first = [...pcb.stackup.values()][0]!;
+    rules.set('pcb.totalThicknessMil', {
+      key: 'pcb.totalThicknessMil',
+      value: Number(totalMil.toFixed(3)),
+      unit: 'mil',
+      filePath: first.filePath,
+    });
+  }
+
+  // 4. Parse .epan2 panelization files
+  const panelFiles = allFiles.filter((f) => f.endsWith('.epan2')).sort();
+  for (const relPath of panelFiles) {
+    const fullPath = path.join(absRoot, relPath);
+    const content = fs.readFileSync(fullPath, 'utf8');
+    const parsed = parseV3Log(content, relPath);
+    files.set(relPath, parsed.state);
+    diagnostics.push(...parsed.diagnostics);
+    let vcutCount = 0;
+    let stampHoleCount = 0;
+    let boardRefCount = 0;
+    let outlineCount = 0;
+    for (const rec of parsed.state.activeRecords.values()) {
+      const rt = rec.meta.type.toUpperCase();
+      if (rt.includes('VCUT')) vcutCount += 1;
+      else if (rt.includes('STAMP') || rt === 'HOLE') stampHoleCount += 1;
+      else if (rt === 'BOARD' || rt === 'PANEL_BOARD' || rt === 'REF_BOARD') boardRefCount += 1;
+      else if (rt === 'POLY' || rt === 'OUTLINE') outlineCount += 1;
+    }
+    panel.files.set(relPath, {
+      filePath: relPath,
+      recordCount: parsed.state.activeRecords.size,
+      vcutCount,
+      stampHoleCount,
+      boardRefCount,
+      outlineCount,
+    });
+  }
+
   return {
     rootDir: absRoot,
     projectName,
@@ -1261,6 +1474,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     rules,
     pcb,
     schematic,
+    panel,
     files,
     diagnostics,
   };

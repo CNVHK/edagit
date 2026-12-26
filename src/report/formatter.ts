@@ -67,7 +67,10 @@ export function formatDiffTerminal(diff: SemanticDiff): string {
     diff.pcb.keepouts.length > 0 ||
     diff.pcb.cutouts.length > 0 ||
     diff.pcb.silks.length > 0 ||
-    diff.pcb.teardrops.length > 0;
+    diff.pcb.teardrops.length > 0 ||
+    diff.pcb.layers.length > 0 ||
+    diff.pcb.stackup.length > 0 ||
+    diff.panel.length > 0;
 
   if (hasPcbDelta) {
     lines.push(chalk.cyan('\n[PCB Physical Geometry]'));
@@ -123,6 +126,14 @@ export function formatDiffTerminal(diff: SemanticDiff): string {
       const r = diff.pcb.teardrops.filter((x) => x.kind === 'removed').length;
       lines.push(`  Teardrops: +${a} / -${r}`);
     }
+    if (diff.pcb.layers.length > 0 || diff.pcb.stackup.length > 0) {
+      lines.push(
+        `  Layers/Stackup: ${diff.summary.pcbLayersChanged} layer(s), ${diff.summary.pcbStackupChanged} physical stackup record(s)`,
+      );
+    }
+    if (diff.panel.length > 0) {
+      lines.push(`  Panelization (.epan2): ${diff.summary.panelChanged} file(s) changed`);
+    }
   }
 
   return lines.join('\n');
@@ -150,10 +161,13 @@ export function formatDiffMarkdown(diff: SemanticDiff): string {
     diff.pcb.keepouts.length > 0 ||
     diff.pcb.cutouts.length > 0 ||
     diff.pcb.silks.length > 0 ||
-    diff.pcb.teardrops.length > 0
+    diff.pcb.teardrops.length > 0 ||
+    diff.pcb.layers.length > 0 ||
+    diff.pcb.stackup.length > 0 ||
+    diff.panel.length > 0
   ) {
     lines.push(
-      `- **PCB Geometry**: Outlines ${diff.summary.pcbOutlinesChanged} | Routes +${diff.summary.pcbRoutesAdded}/-${diff.summary.pcbRoutesRemoved} | Vias +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved} | Pads ${diff.summary.pcbPadsChanged} | Pours ${diff.summary.pcbPoursChanged} | Keepouts ${diff.summary.pcbKeepoutsChanged} | Cutouts ${diff.summary.pcbCutoutsChanged} | Silk ${diff.summary.pcbSilksChanged} | Teardrops ${diff.summary.pcbTeardropsChanged}`,
+      `- **PCB Geometry**: Outlines ${diff.summary.pcbOutlinesChanged} | Routes +${diff.summary.pcbRoutesAdded}/-${diff.summary.pcbRoutesRemoved} | Vias +${diff.summary.pcbViasAdded}/-${diff.summary.pcbViasRemoved} | Pads ${diff.summary.pcbPadsChanged} | Pours ${diff.summary.pcbPoursChanged} | Keepouts ${diff.summary.pcbKeepoutsChanged} | Cutouts ${diff.summary.pcbCutoutsChanged} | Silk ${diff.summary.pcbSilksChanged} | Teardrops ${diff.summary.pcbTeardropsChanged} | Layers ${diff.summary.pcbLayersChanged} | Stackup ${diff.summary.pcbStackupChanged} | Panel ${diff.summary.panelChanged}`,
     );
   }
 

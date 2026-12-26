@@ -71,7 +71,7 @@ export function formatEcnMarkdown(
     `| **Electrical Nets** | +${diff.summary.netsAdded} | -${diff.summary.netsRemoved} | ~${diff.summary.netsModified} | — |`,
   );
   lines.push(
-    `| **PCB Geometry** | Routes +${diff.summary.pcbRoutesAdded}, Vias +${diff.summary.pcbViasAdded} | Routes -${diff.summary.pcbRoutesRemoved}, Vias -${diff.summary.pcbViasRemoved} | Outlines ${diff.summary.pcbOutlinesChanged}, Pours ${diff.summary.pcbPoursChanged}, Keepouts ${diff.summary.pcbKeepoutsChanged}, Cutouts ${diff.summary.pcbCutoutsChanged}, Silk ${diff.summary.pcbSilksChanged}, Pads ${diff.summary.pcbPadsChanged} | — |`,
+    `| **PCB Geometry** | Routes +${diff.summary.pcbRoutesAdded}, Vias +${diff.summary.pcbViasAdded} | Routes -${diff.summary.pcbRoutesRemoved}, Vias -${diff.summary.pcbViasRemoved} | Outlines ${diff.summary.pcbOutlinesChanged}, Pours ${diff.summary.pcbPoursChanged}, Keepouts ${diff.summary.pcbKeepoutsChanged}, Cutouts ${diff.summary.pcbCutoutsChanged}, Silk ${diff.summary.pcbSilksChanged}, Pads ${diff.summary.pcbPadsChanged}, Layers ${diff.summary.pcbLayersChanged}, Stackup ${diff.summary.pcbStackupChanged}, Panel ${diff.summary.panelChanged} | — |`,
   );
   lines.push(
     `| **Design Rules** | — | — | ${diff.summary.rulesChanged} | ${

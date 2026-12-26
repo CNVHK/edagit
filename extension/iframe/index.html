@@ -177,6 +177,10 @@
     .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.015); }
     .dark-pcb .dim-label { fill: #c026d3; }
     .dark-pcb .fp-silk { stroke: #facc15; }
+    .fp-silk-bot { stroke: #0d9488; }
+    .dark-pcb .fp-silk-bot { stroke: #38d9a9; }
+    .pour-inner { fill-opacity: 0.35; stroke-width: 1.5; stroke-opacity: 0.75; }
+    .copper-inner { opacity: 0.9; }
     .dark-pcb .fp-assembly { stroke: #666666; }
     .dark-pcb .pad-top { fill: #ff1a1a; fill-opacity: 0.95; stroke: #ff1a1a; }
     .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.95; stroke: #2979ff; }
@@ -236,7 +240,14 @@
           <div class="scroll-list" id="changes-list"></div>
           <div class="rollback-strip">
             <span style="font-size:11px;color:var(--text-muted);" id="sel-count">已勾选 0 项</span>
-            <button class="btn btn-danger btn-xs" id="btn-rb-sel" onclick="rollbackSelected()" disabled>局部回滚已选项</button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <select id="rb-domain" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:3px;font-size:11px;padding:2px 4px;">
+                <option value="all">全部域</option>
+                <option value="pcb">仅 PCB</option>
+                <option value="sch">仅原理图</option>
+              </select>
+              <button class="btn btn-danger btn-xs" id="btn-rb-sel" onclick="rollbackSelected()" disabled>局部回滚</button>
+            </div>
           </div>
           <div class="commit-box">
             <input class="commit-input" id="commit-msg" placeholder="Summary (如: feat: 新增 R5 并完成 7 根走线)" />
@@ -255,6 +266,7 @@
           <div class="tool-group">
             <button class="btn btn-xs active" id="btn-view-pcb" onclick="switchCadView('pcb')">PCB 视图</button>
             <button class="btn btn-xs" id="btn-view-sch" onclick="switchCadView('sch')">原理图视图</button>
+            <select id="board-select" onchange="onBoardChange(this.value)" style="display:none;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:3px;font-size:11px;padding:2px 6px;"></select>
             <button class="btn btn-xs" onclick="resetView()">适应画布</button>
             <button class="btn btn-xs" onclick="zoomBy(0.8)">放大 +</button>
             <button class="btn btn-xs" onclick="zoomBy(1.25)">缩小 -</button>
@@ -287,6 +299,7 @@
     let activeTab = 'changes';
     let diffReqSeq = 0;
     let activeCadView = 'pcb';
+    let selectedBoard = '';
     let cachedViews = { pcb: null, sch: null };
 
     function showToast(msg) {
@@ -331,6 +344,17 @@
       document.getElementById('btn-undo').textContent = data.undos && data.undos.length > 0
         ? '↺ 取消回滚 (' + data.undos.length + ')'
         : '↺ 取消回滚 (Undo)';
+
+      const boardSel = document.getElementById('board-select');
+      const boards = data.boards || [];
+      if (boards.length > 1) {
+        boardSel.style.display = 'inline-block';
+        if (!selectedBoard || !boards.includes(selectedBoard)) selectedBoard = boards[0];
+        boardSel.innerHTML = boards.map(b => '<option value="' + escapeHtmlClient(b) + '"' + (b === selectedBoard ? ' selected' : '') + '>' + escapeHtmlClient(b) + '</option>').join('');
+      } else {
+        boardSel.style.display = 'none';
+        selectedBoard = boards[0] || '';
+      }
 
       const histCount = (data.commits?.length || 0) + (data.checkpoints?.length || 0);
       document.getElementById('cnt-history').textContent = String(histCount);
@@ -393,7 +417,8 @@
       const mySeq = ++diffReqSeq;
       let res;
       try {
-        res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target));
+        const boardQs = selectedBoard ? '&board=' + encodeURIComponent(selectedBoard) : '';
+        res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target) + boardQs);
       } catch {
         if (mySeq !== diffReqSeq) return;
         const targetUrl = API_BASE || 'http://127.0.0.1:19876';
@@ -488,13 +513,16 @@
       }
 
       html += '<div class="sec-hd"><span>PCB 物理几何汇总</span><span>' +
-        (d.summary.pcbRoutesAdded + d.summary.pcbRoutesRemoved + d.summary.pcbPadsChanged + d.summary.pcbPoursChanged + d.summary.pcbKeepoutsChanged + d.summary.pcbCutoutsChanged + d.summary.pcbSilksChanged) +
+        (d.summary.pcbRoutesAdded + d.summary.pcbRoutesRemoved + d.summary.pcbPadsChanged + d.summary.pcbPoursChanged + d.summary.pcbKeepoutsChanged + d.summary.pcbCutoutsChanged + d.summary.pcbSilksChanged + (d.summary.pcbLayersChanged || 0) + (d.summary.pcbStackupChanged || 0) + (d.summary.panelChanged || 0)) +
         '</span></div>';
       html += '<div style="padding:8px 12px;font-size:11px;color:var(--text-muted);line-height:1.8;font-family:monospace;">' +
         '走线 Routes: +' + d.summary.pcbRoutesAdded + ' / -' + d.summary.pcbRoutesRemoved + ' (' + d.summary.pcbTracksAdded + ' seg)<br/>' +
         '过孔 Vias: +' + d.summary.pcbViasAdded + ' / -' + d.summary.pcbViasRemoved + ' · 焊盘/孔: ' + d.summary.pcbPadsChanged + '<br/>' +
         '铺铜: ' + d.summary.pcbPoursChanged + ' · 禁区: ' + d.summary.pcbKeepoutsChanged + ' · 挖槽: ' + d.summary.pcbCutoutsChanged + '<br/>' +
         '丝印: ' + d.summary.pcbSilksChanged + ' · 泪滴: ' + d.summary.pcbTeardropsChanged +
+        ((d.summary.pcbLayersChanged || d.summary.pcbStackupChanged || d.summary.panelChanged)
+          ? '<br/>叠层/图层: ' + (d.summary.pcbStackupChanged || 0) + '/' + (d.summary.pcbLayersChanged || 0) + ' · 拼板: ' + (d.summary.panelChanged || 0)
+          : '') +
         '</div>';
 
       document.getElementById('changes-list').innerHTML = html;
@@ -530,7 +558,14 @@
       }
     }
 
+    function onBoardChange(val) {
+      selectedBoard = val;
+      loadDiff(currentBase, currentTarget, false);
+    }
+
     async function rollbackSelected() {
+      const domainEl = document.getElementById('rb-domain');
+      const domain = domainEl ? domainEl.value : 'all';
       const res = await fetch(API_BASE + '/api/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -538,6 +573,7 @@
           base: currentBase,
           components: [...selectedComps],
           nets: [...selectedNets],
+          domain,
         }),
       });
       const data = await res.json();

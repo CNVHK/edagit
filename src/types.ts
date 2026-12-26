@@ -81,6 +81,10 @@ export interface ComponentEntity {
   value: string;
   footprint?: string;
   lcscPart?: string;
+  dnp?: boolean;
+  addIntoBom?: boolean;
+  convertToPcb?: boolean;
+  locked?: boolean;
   module?: string;
   sheet?: string;
   inSchematic: boolean;
@@ -126,6 +130,8 @@ export interface PcbViaEntity {
   diameter: number;
   holeDiameter?: number;
   viaType?: string;
+  startLayer?: number;
+  endLayer?: number;
   netName?: string;
   filePath: string;
 }
@@ -196,6 +202,35 @@ export interface SchematicGeometry {
   wires: Map<string, SchWireSegmentEntity>;
 }
 
+export interface PcbLayerEntity {
+  layerId: number;
+  layerType: string;
+  layerName: string;
+  use: boolean;
+  locked: boolean;
+  color?: string;
+  filePath: string;
+}
+
+export interface PcbStackupLayerEntity {
+  layerId: number;
+  material?: string;
+  thicknessMil: number;
+  permittivity?: number;
+  lossTangent?: number;
+  zIndex: number;
+  filePath: string;
+}
+
+export interface PanelFileSummary {
+  filePath: string;
+  recordCount: number;
+  vcutCount: number;
+  stampHoleCount: number;
+  boardRefCount: number;
+  outlineCount: number;
+}
+
 export interface PcbGeometry {
   outlines: Map<string, PcbOutlineEntity>;
   tracks: Map<string, PcbTrackEntity>;
@@ -207,6 +242,9 @@ export interface PcbGeometry {
   silks: Map<string, PcbSilkEntity>;
   teardrops: Map<string, PcbTeardropEntity>;
   footprints: Map<string, PcbFootprintDef>;
+  layers: Map<number, PcbLayerEntity>;
+  stackup: Map<number, PcbStackupLayerEntity>;
+  boards: string[];
 }
 
 export interface NetEntity {
@@ -242,6 +280,9 @@ export interface CircuitIR {
   rules: Map<string, DesignRuleEntity>; // key: rule key
   pcb: PcbGeometry;
   schematic: SchematicGeometry;
+  panel: {
+    files: Map<string, PanelFileSummary>;
+  };
   files: Map<string, FileLogState>; // key: relative file path
   diagnostics: ParseDiagnostic[];
 }
@@ -315,6 +356,8 @@ export interface PcbPhysicalDiff {
   cutouts: PcbGenericChange<PcbPolygonRegionEntity>[];
   silks: PcbGenericChange<PcbSilkEntity>[];
   teardrops: PcbGenericChange<PcbTeardropEntity>[];
+  layers: PcbGenericChange<PcbLayerEntity>[];
+  stackup: PcbGenericChange<PcbStackupLayerEntity>[];
 }
 
 export interface SemanticDiff {
@@ -324,6 +367,7 @@ export interface SemanticDiff {
   nets: NetChange[];
   rules: RuleChange[];
   pcb: PcbPhysicalDiff;
+  panel: PcbGenericChange<PanelFileSummary>[];
   summary: {
     componentsAdded: number;
     componentsRemoved: number;
@@ -346,6 +390,9 @@ export interface SemanticDiff {
     pcbCutoutsChanged: number;
     pcbSilksChanged: number;
     pcbTeardropsChanged: number;
+    pcbLayersChanged: number;
+    pcbStackupChanged: number;
+    panelChanged: number;
   };
 }
 
@@ -368,6 +415,11 @@ export interface GuardPolicy {
     requireBomMetadata: boolean;
     checkSchPcbSync?: boolean;
     checkOutOfBoard?: boolean;
+    checkStackupChange?: boolean;
+    checkDecouplingRemoved?: boolean;
+    checkFootprintChange?: boolean;
+    checkLayerFlip?: boolean;
+    checkBomValuePartSync?: boolean;
   };
 }
 
@@ -379,6 +431,11 @@ export interface GuardViolation {
     | 'bom-hygiene'
     | 'sch-pcb-sync'
     | 'out-of-board'
+    | 'stackup-changed'
+    | 'decoupling-removed'
+    | 'footprint-changed'
+    | 'layer-flip'
+    | 'bom-value-part-mismatch'
     | 'parse-error'
     | 'policy-error';
   severity: 'error' | 'warning';
@@ -401,6 +458,7 @@ export interface RollbackScope {
   components?: string[];
   nets?: string[];
   rules?: boolean;
+  domain?: 'all' | 'sch' | 'pcb';
 }
 
 export interface RollbackResult {

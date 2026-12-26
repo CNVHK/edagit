@@ -32,10 +32,25 @@ function transformPoint(
   };
 }
 
-export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff): {
+const INNER_LAYER_PALETTE = ['#999966', '#00a86b', '#22c55e', '#eab308', '#38bdf8', '#a855f7'];
+
+function getInnerLayerColor(layerId: number, target: CircuitIR): string {
+  const layer = target.pcb.layers.get(layerId);
+  if (layer?.color) return layer.color;
+  return INNER_LAYER_PALETTE[(layerId - 15) % INNER_LAYER_PALETTE.length] ?? '#22c55e';
+}
+
+export function renderRealPcbSvg(
+  base: CircuitIR,
+  target: CircuitIR,
+  diff: SemanticDiff,
+  options?: { boardFile?: string },
+): {
   svg: string;
   viewBox: { minX: number; minY: number; width: number; height: number };
 } {
+  const boardFilter = options?.boardFile;
+  const matchBoard = (fp: string) => !boardFilter || fp === boardFilter;
   const compStatus = new Map<string, DiffStatus>();
   for (const c of diff.components) compStatus.set(c.designator, c.kind);
 
@@ -69,50 +84,62 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     ...target.pcb.footprints.entries(),
   ]);
 
-  const allOutlines = [...new Set([...base.pcb.outlines.keys(), ...target.pcb.outlines.keys()])].map(
-    (id) => ({
+  const allOutlines = [...new Set([...base.pcb.outlines.keys(), ...target.pcb.outlines.keys()])]
+    .map((id) => ({
       id,
       ent: target.pcb.outlines.get(id) ?? base.pcb.outlines.get(id)!,
       status: outlineStatus.get(id) ?? 'unchanged',
-    }),
-  );
-  const allTracks = [...new Set([...base.pcb.tracks.keys(), ...target.pcb.tracks.keys()])].map(
-    (id) => ({
+    }))
+    .filter((o) => matchBoard(o.ent.filePath));
+  const allTracks = [...new Set([...base.pcb.tracks.keys(), ...target.pcb.tracks.keys()])]
+    .map((id) => ({
       id,
       ent: target.pcb.tracks.get(id) ?? base.pcb.tracks.get(id)!,
       status: trackStatus.get(id) ?? 'unchanged',
-    }),
-  );
-  const allVias = [...new Set([...base.pcb.vias.keys(), ...target.pcb.vias.keys()])].map((id) => ({
-    id,
-    ent: target.pcb.vias.get(id) ?? base.pcb.vias.get(id)!,
-    status: viaStatus.get(id) ?? 'unchanged',
-  }));
-  const allPads = [...new Set([...base.pcb.pads.keys(), ...target.pcb.pads.keys()])].map((id) => ({
-    id,
-    ent: target.pcb.pads.get(id) ?? base.pcb.pads.get(id)!,
-    status: padStatus.get(id) ?? 'unchanged',
-  }));
-  const allPours = [...new Set([...base.pcb.pours.keys(), ...target.pcb.pours.keys()])].map((id) => ({
-    id,
-    ent: target.pcb.pours.get(id) ?? base.pcb.pours.get(id)!,
-    status: pourStatus.get(id) ?? 'unchanged',
-  }));
-  const allKeepouts = [...new Set([...base.pcb.keepouts.keys(), ...target.pcb.keepouts.keys()])].map((id) => ({
-    id,
-    ent: target.pcb.keepouts.get(id) ?? base.pcb.keepouts.get(id)!,
-    status: keepoutStatus.get(id) ?? 'unchanged',
-  }));
-  const allCutouts = [...new Set([...base.pcb.cutouts.keys(), ...target.pcb.cutouts.keys()])].map((id) => ({
-    id,
-    ent: target.pcb.cutouts.get(id) ?? base.pcb.cutouts.get(id)!,
-    status: cutoutStatus.get(id) ?? 'unchanged',
-  }));
-  const allSilks = [...new Set([...base.pcb.silks.keys(), ...target.pcb.silks.keys()])].map((id) => ({
-    id,
-    ent: target.pcb.silks.get(id) ?? base.pcb.silks.get(id)!,
-    status: silkStatus.get(id) ?? 'unchanged',
-  }));
+    }))
+    .filter((t) => matchBoard(t.ent.filePath));
+  const allVias = [...new Set([...base.pcb.vias.keys(), ...target.pcb.vias.keys()])]
+    .map((id) => ({
+      id,
+      ent: target.pcb.vias.get(id) ?? base.pcb.vias.get(id)!,
+      status: viaStatus.get(id) ?? 'unchanged',
+    }))
+    .filter((v) => matchBoard(v.ent.filePath));
+  const allPads = [...new Set([...base.pcb.pads.keys(), ...target.pcb.pads.keys()])]
+    .map((id) => ({
+      id,
+      ent: target.pcb.pads.get(id) ?? base.pcb.pads.get(id)!,
+      status: padStatus.get(id) ?? 'unchanged',
+    }))
+    .filter((p) => matchBoard(p.ent.filePath));
+  const allPours = [...new Set([...base.pcb.pours.keys(), ...target.pcb.pours.keys()])]
+    .map((id) => ({
+      id,
+      ent: target.pcb.pours.get(id) ?? base.pcb.pours.get(id)!,
+      status: pourStatus.get(id) ?? 'unchanged',
+    }))
+    .filter((p) => matchBoard(p.ent.filePath));
+  const allKeepouts = [...new Set([...base.pcb.keepouts.keys(), ...target.pcb.keepouts.keys()])]
+    .map((id) => ({
+      id,
+      ent: target.pcb.keepouts.get(id) ?? base.pcb.keepouts.get(id)!,
+      status: keepoutStatus.get(id) ?? 'unchanged',
+    }))
+    .filter((k) => matchBoard(k.ent.filePath));
+  const allCutouts = [...new Set([...base.pcb.cutouts.keys(), ...target.pcb.cutouts.keys()])]
+    .map((id) => ({
+      id,
+      ent: target.pcb.cutouts.get(id) ?? base.pcb.cutouts.get(id)!,
+      status: cutoutStatus.get(id) ?? 'unchanged',
+    }))
+    .filter((c) => matchBoard(c.ent.filePath));
+  const allSilks = [...new Set([...base.pcb.silks.keys(), ...target.pcb.silks.keys()])]
+    .map((id) => ({
+      id,
+      ent: target.pcb.silks.get(id) ?? base.pcb.silks.get(id)!,
+      status: silkStatus.get(id) ?? 'unchanged',
+    }))
+    .filter((s) => matchBoard(s.ent.filePath));
 
   const pcbComps: Array<{
     des: string;
@@ -124,7 +151,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
 
   for (const des of [...new Set([...base.components.keys(), ...target.components.keys()])].sort()) {
     const ent = target.components.get(des) ?? base.components.get(des);
-    if (!ent?.pcb) continue;
+    if (!ent?.pcb || !matchBoard(ent.pcb.filePath)) continue;
     const fp = ent.pcb.footprintUuid ? fpLib.get(ent.pcb.footprintUuid) : undefined;
     pcbComps.push({
       des,
@@ -242,10 +269,12 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
     }
   }
 
-  // 2. Copper Tracks Layer (true EasyEDA Pro crisp layer colors + SVG Arc support + Cross-Probe data-net)
+  // 2. Copper Tracks Layer (Top/Bottom + Multi-Layer Inner1..N + SVG Arc support + Cross-Probe data-net)
   const trackSvg = allTracks
     .map((t) => {
-      const layerCls = t.ent.layerId === 2 ? 'copper-bot' : 'copper-top';
+      const isInner = t.ent.layerId >= 15;
+      const layerCls = t.ent.layerId === 2 ? 'copper-bot' : isInner ? 'copper-inner' : 'copper-top';
+      const innerColorAttr = isInner ? ` stroke="${escapeHtml(getInnerLayerColor(t.ent.layerId, target))}" data-layer="${t.ent.layerId}"` : '';
       const x1 = t.ent.x1.toFixed(2);
       const y1 = flipY(t.ent.y1).toFixed(2);
       const x2 = t.ent.x2.toFixed(2);
@@ -267,10 +296,10 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
           const largeArc = Math.abs(t.ent.arcAngle) > 180 ? 1 : 0;
           // flipY maps Y-up (EasyEDA) to Y-down (SVG), so CCW positive angle -> sweep=0
           const sweep = t.ent.arcAngle > 0 ? 0 : 1;
-          return `<path d="M ${x1} ${y1} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArc} ${sweep} ${x2} ${y2}" fill="none" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
+          return `<path d="M ${x1} ${y1} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArc} ${sweep} ${x2} ${y2}" fill="none" class="${layerCls}${netCls}"${netAttr}${innerColorAttr} stroke-width="${w}" stroke-linecap="round" />`;
         }
       }
-      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}${netCls}"${netAttr} stroke-width="${w}" stroke-linecap="round" />`;
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${layerCls}${netCls}"${netAttr}${innerColorAttr} stroke-width="${w}" stroke-linecap="round" />`;
     })
     .join('\n');
 
@@ -329,10 +358,14 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
   const pourSvg = allPours
     .map((p) => {
       const pts = p.ent.points.map((pt) => `${pt.x.toFixed(2)},${flipY(pt.y).toFixed(2)}`).join(' ');
-      const cls = p.ent.layerId === 2 ? 'pour-bot' : 'pour-top';
+      const isInner = p.ent.layerId >= 15;
+      const cls = p.ent.layerId === 2 ? 'pour-bot' : isInner ? 'pour-inner' : 'pour-top';
+      const innerColorAttr = isInner
+        ? ` fill="${escapeHtml(getInnerLayerColor(p.ent.layerId, target))}" stroke="${escapeHtml(getInnerLayerColor(p.ent.layerId, target))}" data-layer="${p.ent.layerId}"`
+        : '';
       const netAttr = p.ent.netName ? ` data-net="${escapeHtml(p.ent.netName)}"` : '';
       const netCls = p.ent.netName ? ' net-geom' : '';
-      return `<polygon points="${pts}" class="${cls}${netCls}"${netAttr} />`;
+      return `<polygon points="${pts}" class="${cls}${netCls}"${netAttr}${innerColorAttr} />`;
     })
     .join('\n');
 
@@ -380,6 +413,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
       const cys: number[] = [c.pcb.y];
 
       if (c.fp) {
+        const isBottomComp = (c.pcb.layerId ?? 1) === 2;
         // Silkscreen polylines
         for (const pl of c.fp.polylines) {
           const pts = pl.points.map((p) => {
@@ -389,7 +423,12 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
             return `${w.x.toFixed(2)},${flipY(w.y).toFixed(2)}`;
           });
           const tag = pl.closed ? 'polygon' : 'polyline';
-          const cls = pl.layerId === 48 || pl.layerId === 49 ? 'fp-assembly' : 'fp-silk';
+          const cls =
+            pl.layerId === 48 || pl.layerId === 49
+              ? 'fp-assembly'
+              : isBottomComp
+                ? 'fp-silk-bot'
+                : 'fp-silk';
           silkParts.push(
             `<${tag} points="${pts.join(' ')}" fill="none" class="${cls}" stroke-width="${Math.max(2, pl.width)}" />`,
           );
@@ -407,7 +446,7 @@ export function renderRealPcbSvg(base: CircuitIR, target: CircuitIR, diff: Seman
           const padClass =
             padDef.layerId === 12
               ? 'pad-multi'
-              : padDef.layerId === 2
+              : padDef.layerId === 2 || isBottomComp
                 ? 'pad-bot'
                 : 'pad-top';
 
@@ -827,6 +866,10 @@ export function renderHtmlDiffReport(
     .dark-pcb .board-substrate { fill: rgba(255, 255, 255, 0.015); }
     .dark-pcb .dim-label { fill: #c026d3; }
     .dark-pcb .fp-silk { stroke: #facc15; }
+    .fp-silk-bot { stroke: #0d9488; }
+    .dark-pcb .fp-silk-bot { stroke: #38d9a9; }
+    .pour-inner { fill-opacity: 0.35; stroke-width: 1.5; stroke-opacity: 0.75; }
+    .copper-inner { opacity: 0.9; }
     .dark-pcb .fp-assembly { stroke: #666666; }
     .dark-pcb .pad-top { fill: #ff1a1a; fill-opacity: 0.95; stroke: #ff1a1a; }
     .dark-pcb .pad-bot { fill: #2979ff; fill-opacity: 0.95; stroke: #2979ff; }
