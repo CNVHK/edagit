@@ -2,7 +2,13 @@
 
 **工具生态赛道** · #嘉立创EDA AI生态热身赛
 
-[98 秒演示视频](docs/edagit-demo.mp4) · [复杂工程实测](docs/BENCHMARK.md) · [目标验收表](docs/ACCEPTANCE.md) · [技术设计](docs/DESIGN.md) · [GitHub Actions](action/README.md) · [参赛核对表](docs/COMPETITION.md) · [赛事官网](https://oshwhub.com/activities/ai-hardware-tool-ecosystem)
+[观看 2 分 08 秒动画](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-explainer.mp4) · [98 秒实测演示](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-demo.mp4) · [下载扩展 v0.3.0](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-companion-0.3.0.eext)
+
+[![AI 改板，改错了怎么办？点击观看 edagit 原理动画](docs/edagit-cover.png)](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-explainer.mp4)
+
+动画讲解使用合成旁白和中文字幕。00:21 对比原理图，00:43 定位网络，01:05 演示副本上的局部回滚，01:28 展示六层板实验。位移示意未按比例绘制，数值来自受控测试。实际操作和检查日志见 98 秒实测演示。
+
+[复杂工程实测](docs/BENCHMARK.md) · [目标验收表](docs/ACCEPTANCE.md) · [技术设计](docs/DESIGN.md) · [GitHub Actions](action/README.md) · [参赛核对表](docs/COMPETITION.md) · [赛事官网](https://oshwhub.com/activities/ai-hardware-tool-ecosystem)
 
 硬件工程师让 AI 把 R1 从 10K 改为 4.7k，结果发现主控 U1 也被移出了板框。怎样保留改对的阻值，只撤回错误的布局？edagit 读取嘉立创 EDA 专业版 V3 文件夹工程，在 Git 提交、快照和工作区之间比较器件、网络、PCB 和规则。它可以检查锁定区域，预览回滚范围，按器件、网络或模块恢复选定文件，并再次检查结果。
 
@@ -90,7 +96,7 @@ edagit undo --list
 ## 客户端、自动化与可选模型
 
 1. **工作台**。在仓库根目录执行 `node dist/cli/index.js serve projects/edagit_test`，浏览器打开 <http://127.0.0.1:19876>。支持查看历史、选择器件或网络、保存后刷新、回滚和撤销。仅在可信本机运行。工作台写入操作会直接修改所选工程。
-2. **伴生扩展**。执行 `pnpm pack:eext`，在嘉立创 EDA 专业版扩展管理器中导入 `dist/edagit-companion.eext`，保持本地服务运行，从 edagit 菜单打开工作台。每次重新构建后需重新打包。
+2. **伴生扩展**。下载上方 v0.3.0 安装包，或在构建后执行 `pnpm pack:eext` 生成 `dist/edagit-companion.eext`。在嘉立创 EDA 专业版扩展管理器中导入安装包，保持第 1 步的本地服务运行，从 edagit 菜单打开工作台。修改源码并重新构建后需重新打包。
 3. **MCP 与 CI**。`node dist/cli/index.js mcp serve` 通过标准输入输出提供工程摘要、候选改板、快照、对比、门禁、回滚、撤销和解释共 8 个工具。仓库包含 [PR 门禁](.github/workflows/edagit-pr-guard.yml) 和 [完整复现流程](.github/workflows/verify.yml)。
 4. **在线 DRC**。参考[官方 CLI 指南](https://prodocs.lceda.cn/cn/api/guide/cli.html)，使用 V4.1.70+ 桌面版。将可执行文件加入 PATH 或设置 `EDAGIT_EDA_CLI` 为绝对路径，用 `edagit doctor` 检查可用性。打开目标工程、保存并激活目标 PCB 后执行 `edagit check HEAD --drc`。仅对路径唯一匹配的实时会话调用 [PCB DRC](https://prodocs.lceda.cn/cn/api/reference/pro-api.pcb_drc.check_1.html)。历史副本、无客户端或无有效返回时显示 SKIPPED，此时退出码只反映离线门禁。多板工程请逐板确认。
 5. **模型解释**。默认无密钥时输出离线摘要。配置兼容接口后，在线模式会把部分器件、网络、规则及检查结果发往指定服务。仅在获准发送工程信息时启用。需要完全离线时加 `--offline`。使用 `pnpm verify:model` 可在固定样例上保存待复核记录，见[验证方法](docs/ACCEPTANCE.md#二多模型兼容性验证记录)。
