@@ -217,6 +217,14 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     .hide-tracks .layer-tracks, .hide-tracks .layer-vias { display: none; }
     .hide-regions .layer-pours, .hide-regions .layer-keepouts, .hide-regions .layer-cutouts { display: none; }
     .hide-diff .layer-diff { display: none; }
+    body:not(.show-sch) #sheet-select, body:not(.show-sch) #full-sheet,
+    .show-sch #btn-theme, .show-sch #board-select, .show-sch .cad-toolbar .tool-group:last-child { display:none !important; }
+    #sheet-select { background:#2b3037; color:#eee; font-size:12px; max-width:220px; border:1px solid #555; border-radius:3px; padding:3px; }
+    .show-sch .cad-stage { background:white; }
+    .show-sch .has-highlight .sch-wire { opacity:0.24; }
+    .show-sch .has-highlight .sch-wire.focused { stroke:#006eff; fill:#006eff; opacity:1; }
+    .sch-comp[data-status="removed"] { opacity:0.42; stroke-dasharray:3 2; }
+    .show-sch .sch-comp.focused text { fill:#006dff; }
   </style>
 </head>
 <body>
@@ -280,6 +288,8 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
           <div class="tool-group">
             <button class="btn btn-xs active" id="btn-view-pcb" onclick="switchCadView('pcb')">PCB 视图</button>
             <button class="btn btn-xs" id="btn-view-sch" onclick="switchCadView('sch')">原理图视图</button>
+            <select id="sheet-select" aria-label="原理图页"></select>
+            <button class="btn btn-xs" id="full-sheet" onclick="vb = { ...cachedViews.sch.sheetBox }; applyVB()">整页图框</button>
             <select id="board-select" onchange="onBoardChange(this.value)" style="display:none;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:3px;font-size:11px;padding:2px 6px;"></select>
             <button class="btn btn-xs" onclick="resetView()">适应画布</button>
             <button class="btn btn-xs" onclick="zoomBy(0.8)">放大 +</button>
@@ -314,6 +324,8 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     let diffReqSeq = 0;
     let activeCadView = 'pcb';
     let selectedBoard = '';
+    let selectedSheet = '';
+    let componentSheets = new Map(), netSheets = new Map();
     let cachedViews = { pcb: null, sch: null };
 
     function showToast(msg) {
@@ -396,7 +408,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
     }
 
     function escapeHtmlClient(s) {
-      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     }
 
     function selectHistoryDiff(base, target, el) {
@@ -429,10 +441,11 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       document.getElementById('compare-label').textContent = base + ' → ' + target;
 
       const mySeq = ++diffReqSeq;
+      document.getElementById('changes-list').replaceChildren();
       let res;
       try {
         const boardQs = selectedBoard ? '&board=' + encodeURIComponent(selectedBoard) : '';
-        res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target) + boardQs);
+        res = await fetch(API_BASE + '/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target) + boardQs + '&sheet=' + encodeURIComponent(selectedSheet));
       } catch {
         if (mySeq !== diffReqSeq) return;
         const targetUrl = API_BASE || 'http://127.0.0.1:19876';
@@ -454,6 +467,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
         showToast('解析响应失败: HTTP ' + res.status);
         return;
       }
+      if (mySeq !== diffReqSeq) return;
       if (!res.ok || data.ok === false) {
         const errMsg = data.error || ('HTTP ' + res.status);
         const gBar = document.getElementById('guard-bar');
@@ -465,7 +479,16 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
 
       // Cache both PCB and Schematic views and render the active one
       cachedViews.pcb = { svg: data.svg, viewBox: data.viewBox };
-      cachedViews.sch = data.schSvg ? { svg: data.schSvg, viewBox: data.schViewBox } : null;
+      cachedViews.sch = data.schSvg ? { svg: data.schSvg, viewBox: data.schViewBox, sheetBox: data.sheetBox } : null;
+      selectedSheet = data.selectedSheet || '';
+      componentSheets = new Map(data.diff.components.map(c => [c.designator, (c.after || c.before).filePath]));
+      netSheets = new Map(data.netSheets || []);
+      const sheetSelect = document.getElementById('sheet-select');
+      sheetSelect.replaceChildren(...(data.sheets || []).map(file => new Option(file, file, false, file === selectedSheet)));
+      sheetSelect.onchange = () => {
+        selectedSheet = sheetSelect.value;
+        loadDiff(currentBase, currentTarget);
+      };
       const chosen = activeCadView === 'sch' && cachedViews.sch ? cachedViews.sch : cachedViews.pcb;
       const prevVB = preserveView ? { ...vb } : null;
       const stage = document.getElementById('cad-stage');
@@ -479,7 +502,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       if (data.guard) {
         gBar.className = 'guard-bar ' + (data.guard.passed ? 'pass' : 'blocked');
         const vCount = data.guard.violations.length;
-        const firstMsg = vCount > 0 ? ' · ' + data.guard.violations[0].message : ' · 全部保护区与电气规则通过';
+        const firstMsg = vCount > 0 ? ' · ' + data.guard.violations[0].message : ' · 离线策略检查通过，尚未执行客户端 DRC';
         gBar.innerHTML = '<div><strong>' + (data.guard.passed ? '✅ Guard PASS' : '❌ Guard BLOCKED') + '</strong> (' + vCount + ' 条提示)' + escapeHtmlClient(firstMsg) + '</div>' +
           '<div style="font-family:monospace;font-size:11px;color:var(--text-muted);">走线 +' + data.diff.summary.pcbRoutesAdded + '/-' + data.diff.summary.pcbRoutesRemoved + ' · 过孔 +' + data.diff.summary.pcbViasAdded + ' · 铺铜 ' + data.diff.summary.pcbPoursChanged + ' · 丝印 ' + data.diff.summary.pcbSilksChanged + '</div>';
       } else {
@@ -503,26 +526,26 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       }
       for (const c of d.components) {
         const ent = c.after || c.before || {};
-        html += '<div class="item-row" onclick="focusComponent(\\'' + c.designator + '\\', this)">' +
+        html += '<div class="item-row" data-ref="' + escapeHtmlClient(c.designator) + '" onclick="focusComponent(this.dataset.ref, this)">' +
           '<div class="item-left">' +
-          (isWorktree ? '<input type="checkbox" onclick="event.stopPropagation();toggleCompSel(\\'' + c.designator + '\\', this.checked)" />' : '') +
+          (isWorktree ? '<input type="checkbox" onclick="event.stopPropagation();toggleCompSel(this.closest(&quot;.item-row&quot;).dataset.ref, this.checked)" />' : '') +
           '<span class="badge b-' + c.kind + '">' + c.kind[0].toUpperCase() + '</span>' +
           '<div><div class="item-title">' + escapeHtmlClient(c.designator) + '</div><div class="item-sub">' + escapeHtmlClient((ent.value || '-') + ' · ' + (ent.footprint || '-')) + '</div></div>' +
           '</div>' +
-          (isWorktree ? '<button class="btn btn-xs" onclick="event.stopPropagation();quickRollbackComp(\\'' + c.designator + '\\')">回滚</button>' : '') +
+          (isWorktree ? '<button class="btn btn-xs" onclick="event.stopPropagation();quickRollbackComp(this.parentElement.dataset.ref)">回滚</button>' : '') +
           '</div>';
       }
 
       html += '<div class="sec-hd"><span>网络拓扑变更 (Nets)</span><span>' + d.nets.length + '</span></div>';
       for (const n of d.nets) {
         const delta = (n.addedPins.length ? '+' + n.addedPins.join(',') : '') + ' ' + (n.removedPins.length ? '-' + n.removedPins.join(',') : '');
-        html += '<div class="item-row" onclick="focusNet(\\'' + n.name + '\\', this)">' +
+        html += '<div class="item-row" data-ref="' + escapeHtmlClient(n.name) + '" onclick="focusNet(this.dataset.ref, this)">' +
           '<div class="item-left">' +
-          (isWorktree ? '<input type="checkbox" onclick="event.stopPropagation();toggleNetSel(\\'' + n.name + '\\', this.checked)" />' : '') +
+          (isWorktree ? '<input type="checkbox" onclick="event.stopPropagation();toggleNetSel(this.closest(&quot;.item-row&quot;).dataset.ref, this.checked)" />' : '') +
           '<span class="badge b-' + n.kind + '">' + n.kind[0].toUpperCase() + '</span>' +
           '<div><div class="item-title">' + escapeHtmlClient(n.name) + '</div><div class="item-sub">' + escapeHtmlClient(delta.trim() || 'changed') + '</div></div>' +
           '</div>' +
-          (isWorktree ? '<button class="btn btn-xs" onclick="event.stopPropagation();quickRollbackNet(\\'' + n.name + '\\')">回滚</button>' : '') +
+          (isWorktree ? '<button class="btn btn-xs" onclick="event.stopPropagation();quickRollbackNet(this.parentElement.dataset.ref)">回滚</button>' : '') +
           '</div>';
       }
 
@@ -546,7 +569,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       const res = await fetch(API_BASE + '/api/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ base: currentBase, components: [des] }),
+        body: JSON.stringify({ base: currentBase, board: selectedBoard, components: [des] }),
       });
       const data = await res.json();
       if (data.ok) {
@@ -561,7 +584,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       const res = await fetch(API_BASE + '/api/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ base: currentBase, nets: [netName] }),
+        body: JSON.stringify({ base: currentBase, board: selectedBoard, nets: [netName] }),
       });
       const data = await res.json();
       if (data.ok) {
@@ -574,6 +597,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
 
     function onBoardChange(val) {
       selectedBoard = val;
+      selectedSheet = '';
       loadDiff(currentBase, currentTarget, false);
     }
 
@@ -585,6 +609,7 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           base: currentBase,
+          board: selectedBoard,
           components: [...selectedComps],
           nets: [...selectedNets],
           domain,
@@ -660,6 +685,8 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       const entry = cachedViews[name];
       if (!entry) return;
       activeCadView = name;
+      document.body.classList.toggle('show-sch', name === 'sch');
+      stageEl.classList.remove('has-highlight');
       document.getElementById('btn-view-pcb').classList.toggle('active', name === 'pcb');
       document.getElementById('btn-view-sch').classList.toggle('active', name === 'sch');
       stageEl.innerHTML = entry.svg;
@@ -720,20 +747,28 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
         } catch {}
       }
       if (!Number.isFinite(minX)) return;
-      const bw = Math.max(maxX - minX, 200);
-      const bh = Math.max(maxY - minY, 140);
-      const pad = Math.max(bw, bh) * 0.45;
+      const sch = document.body.classList.contains('show-sch');
+      const bw = Math.max(maxX - minX, sch ? 78 : 200);
+      const bh = Math.max(maxY - minY, sch ? 48 : 140);
+      const pad = Math.max(bw, bh) * (sch ? 0.18 : 0.45);
       vb.width = bw + pad * 2;
       vb.height = bh + pad * 1.4;
-      vb.minX = minX - pad;
-      vb.minY = minY - pad * 0.7;
+      vb.minX = (minX + maxX - vb.width) / 2;
+      vb.minY = (minY + maxY - vb.height) / 2;
       applyVB();
+    }
+    async function locateSheet(file, focus) {
+      if (activeCadView !== 'sch' || !file || file === selectedSheet || !file.endsWith('.esch2')) return;
+      selectedSheet = file;
+      const seq = diffReqSeq + 1;
+      await loadDiff(currentBase, currentTarget);
+      if (seq === diffReqSeq && selectedSheet === file && activeCadView === 'sch') focus();
     }
     function focusComponent(id, rowEl) {
       clearHighlight();
       if (rowEl) rowEl.classList.add('selected');
       const matches = [...stageEl.querySelectorAll('.pcb-comp[data-id="' + CSS.escape(id) + '"], .sch-comp[data-id="' + CSS.escape(id) + '"]')];
-      if (!matches.length) return;
+      if (!matches.length) return locateSheet(componentSheets.get(id), () => focusComponent(id));
       stageEl.classList.add('has-highlight');
       matches.forEach(el => el.classList.add('focused'));
       frameElements(matches);
@@ -750,6 +785,9 @@ export function renderDesktopWorkbenchHtml(projectName: string, apiBase = ''): s
       });
       if (matched.length > 0) {
         stageEl.classList.add('has-highlight');
+        if (activeCadView === 'sch') frameElements(matched);
+      } else {
+        locateSheet(netSheets.get(netName), () => focusNet(netName));
       }
     }
 

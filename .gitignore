@@ -5,5 +5,9 @@ coverage/
 .DS_Store
 Thumbs.db
 .edagit/tmp/
+.edagit/checkpoints/
+.edagit/undo/
+review-runs/
+projects/*_backup/
 demo-diff.html
 release-demo/

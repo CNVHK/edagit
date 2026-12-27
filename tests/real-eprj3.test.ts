@@ -33,7 +33,26 @@ afterEach(() => {
 });
 
 describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 + PCB)', () => {
-  it('parses real 1MB+ schematic & PCB with 0 diagnostics, exact 5 BOM components, 6 real nets, and PCB rules', () => {
+  it('renders the embedded board image, real pins, inherited values, power flags and title block', () => {
+    const snapshot = resolveSnapshot('0267ce6', REAL_SAMPLE_DIR);
+    try {
+      const ir = parseEprj3Directory(snapshot.dir);
+      const page = renderRealSchematicSvg(ir, ir, diffCircuits(ir, ir));
+      expect(page.unresolved).toEqual([]);
+      expect(page.svg).toMatch(/<image [^>]*data:image\/png;base64,/);
+      expect(page.svg.match(/class="sch-pin"/g)).toHaveLength(59);
+      expect(page.svg.match(/>10K<\/text>/g)).toHaveLength(8);
+      for (const label of ['GND', '+5V', 'Schematic1', 'Board1', 'edagit_test']) {
+        expect(page.svg).toContain('>' + label + '</text>');
+      }
+      expect(page.svg).toContain('data-net="GND"');
+      expect(page.sheetBox.width).toBeGreaterThan(page.viewBox.width);
+    } finally {
+      snapshot.cleanup();
+    }
+  });
+
+  it('parses real schematic & PCB with 0 diagnostics, BOM components, power nets, and PCB rules', () => {
     const ir = parseEprj3Directory(REAL_SAMPLE_DIR);
     expect(ir.projectName).toBe('edagit_test');
     expect(ir.diagnostics).toHaveLength(0);
@@ -155,8 +174,12 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
       'utf8',
     );
 
+    fs.writeFileSync(path.join(repoDir, '电源 模块.txt'), '中文路径');
+    execFileSync('git', ['add', '电源 模块.txt'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'add localized file'], { cwd: repoDir, stdio: 'ignore' });
     const headSnap = resolveSnapshot('HEAD', repoDir);
     try {
+      expect(fs.readFileSync(path.join(headSnap.dir, '电源 模块.txt'), 'utf8')).toBe('中文路径');
       const diff = diffCircuits(parseEprj3Directory(headSnap.dir), parseEprj3Directory(repoDir), {
         baseLabel: 'HEAD',
         targetLabel: 'WORKTREE',
@@ -311,17 +334,31 @@ describe('Real EasyEDA Pro .eprj3 Integration (edagit_test with ESP32S3 + R1~R4 
   });
 
   it('infers schematic-only wire net topology (R8.1 <-> U1.20) and renders PCB ARC tracks as SVG arc paths', () => {
-    const baseSnap = resolveSnapshot('HEAD', REAL_SAMPLE_DIR);
+    // Last synchronized revision before this edit. Never rely on the editor's working tree.
+    const baseSnap = resolveSnapshot('0267ce6', REAL_SAMPLE_DIR);
     try {
       const baseIR = parseEprj3Directory(baseSnap.dir);
-      const targetIR = parseEprj3Directory(REAL_SAMPLE_DIR);
-      const diff = diffCircuits(baseIR, targetIR);
-
-      // Schematic-only wire between R8.1 and U1.20 should appear in inferred nets
-      const matchingSchNet = [...targetIR.nets.values()].find(
-        (n) => n.pins.includes('R8.1') && n.pins.includes('U1.20'),
+      const page = 'sch/Schematic1/P1.esch2';
+      const file = path.join(baseSnap.dir, page);
+      const pcb = path.join(baseSnap.dir, 'pcb/PCB1.epcb2');
+      const originalPcb = fs.readFileSync(pcb);
+      let ticket = baseIR.files.get(page)!.sections.at(-1)!.maxTicket;
+      const wire = [
+        ['WIRE', 'test-wire', {}],
+        ['LINE', 'segment-a', { startX: 460, startY: 360, endX: 395, endY: 360, lineGroup: 'test-wire' }],
+        ['LINE', 'segment-b', { startX: 395, startY: 360, endX: 395, endY: 470, lineGroup: 'test-wire' }],
+      ].map(([type, id, payload]) =>
+        JSON.stringify({ type, id, ticket: ++ticket }) + '||' + JSON.stringify(payload) + '|',
       );
-      expect(matchingSchNet).toBeDefined();
+      const original = fs.readFileSync(file, 'utf8').trimEnd();
+      fs.writeFileSync(file, original + (original.endsWith('|') ? '\n' : '|\n') + wire.join('\n') + '\n');
+      const targetIR = parseEprj3Directory(baseSnap.dir);
+      const diff = diffCircuits(baseIR, targetIR);
+      expect(targetIR.diagnostics).toEqual([]);
+      expect(fs.readFileSync(pcb).equals(originalPcb)).toBe(true);
+      expect(diff.nets).toHaveLength(1);
+      expect(diff.nets[0]?.kind).toBe('added');
+      expect(diff.nets[0]?.addedPins.slice().sort()).toEqual(['R8.1', 'U1.20']);
 
       // PCB ARC tracks (e.g. $1N11) should render as true SVG <path d="M ... A ...">
       const html = renderHtmlDiffReport(baseIR, targetIR, diff);

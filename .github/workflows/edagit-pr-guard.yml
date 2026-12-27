@@ -6,6 +6,7 @@ on:
       - '**/*.eprj3'
       - '**/*.esch2'
       - '**/*.epcb2'
+      - '**/*.epan2'
       - '**/*.ecfg'
       - '**/eda-guard.yaml'
 

@@ -1,3 +1,5 @@
+import { renderRealSchematicSvg } from './schematic.js';
+export { renderRealSchematicSvg } from './schematic.js';
 import type {
   CircuitIR,
   ComponentPcbPlacement,
@@ -525,125 +527,6 @@ export function renderRealPcbSvg(
   return { svg, viewBox: { minX, minY, width, height } };
 }
 
-export function renderRealSchematicSvg(base: CircuitIR, target: CircuitIR, diff: SemanticDiff): {
-  svg: string;
-  viewBox: { minX: number; minY: number; width: number; height: number };
-} {
-  const compStatus = new Map<string, DiffStatus>();
-  for (const c of diff.components) compStatus.set(c.designator, c.kind);
-
-  const wireIds = [...new Set([...base.schematic.wires.keys(), ...target.schematic.wires.keys()])];
-  const allWires = wireIds.map((id) => {
-    const b = base.schematic.wires.get(id);
-    const t = target.schematic.wires.get(id);
-    const status: DiffStatus = !b && t ? 'added' : b && !t ? 'removed' : 'unchanged';
-    return { id, ent: (t ?? b)!, status };
-  });
-
-  const schComps = [...new Set([...base.components.keys(), ...target.components.keys()])]
-    .sort()
-    .map((des) => {
-      const ent = target.components.get(des) ?? base.components.get(des);
-      if (!ent || ent.x === undefined || ent.y === undefined) return null;
-      return { des, value: ent.value, x: ent.x, y: ent.y, status: compStatus.get(des) ?? 'unchanged' };
-    })
-    .filter((x): x is NonNullable<typeof x> => x !== null);
-
-  if (allWires.length === 0 && schComps.length === 0) {
-    return {
-      svg: `<svg id="sch-svg" viewBox="0 0 800 450" class="cad-svg"><text x="400" y="225" text-anchor="middle" fill="#8b949e" font-size="14">No schematic geometry detected in this project.</text></svg>`,
-      viewBox: { minX: 0, minY: 0, width: 800, height: 450 },
-    };
-  }
-
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const w of allWires) {
-    xs.push(w.ent.x1, w.ent.x2);
-    ys.push(w.ent.y1, w.ent.y2);
-  }
-  for (const c of schComps) {
-    xs.push(c.x - 40, c.x + 40);
-    ys.push(c.y - 25, c.y + 25);
-  }
-
-  const rawMinX = Math.min(...xs);
-  const rawMaxX = Math.max(...xs);
-  const rawMinY = Math.min(...ys);
-  const rawMaxY = Math.max(...ys);
-  const span = Math.max(rawMaxX - rawMinX, rawMaxY - rawMinY, 200);
-  const pad = span * 0.14;
-  const minX = rawMinX - pad;
-  const maxX = rawMaxX + pad;
-  const minY = rawMinY - pad;
-  const maxY = rawMaxY + pad;
-  const width = maxX - minX;
-  const height = maxY - minY;
-  const flipY = (y: number) => maxY + minY - y;
-
-  const wireSvg = allWires
-    .map((w) => {
-      const stroke = w.status === 'added' ? '#4ade80' : w.status === 'removed' ? '#f87171' : '#22c55e';
-      const dash = w.status === 'removed' ? ' stroke-dasharray="6,4"' : '';
-      return `<line x1="${w.ent.x1.toFixed(1)}" y1="${flipY(w.ent.y1).toFixed(1)}" x2="${w.ent.x2.toFixed(1)}" y2="${flipY(w.ent.y2).toFixed(1)}" stroke="${stroke}" stroke-width="${Math.max(1.5, span * 0.005).toFixed(1)}" stroke-linecap="round"${dash} />`;
-    })
-    .join('\n');
-
-  // Build component -> connected nets index for Schematic Cross-Probe highlighting
-  const compToNets = new Map<string, Set<string>>();
-  for (const netMap of [base.nets, target.nets]) {
-    for (const [netName, netEnt] of netMap.entries()) {
-      for (const pin of netEnt.pins) {
-        const dotIdx = pin.indexOf('.');
-        const des = dotIdx > 0 ? pin.slice(0, dotIdx) : '';
-        if (!des) continue;
-        const set = compToNets.get(des) ?? new Set<string>();
-        set.add(netName);
-        compToNets.set(des, set);
-      }
-    }
-  }
-
-  const compSvg = schComps
-    .map((c) => {
-      const sx = c.x;
-      const sy = flipY(c.y);
-      const stroke =
-        c.status === 'added'
-          ? '#4ade80'
-          : c.status === 'removed'
-            ? '#f87171'
-            : c.status === 'modified'
-              ? '#fbbf24'
-              : '#3b82f6';
-      const bw = Math.max(28, span * 0.11);
-      const bh = Math.max(18, span * 0.065);
-      const fontSz = Math.max(7, span * 0.025);
-      const prefix =
-        c.status === 'added' ? '+' : c.status === 'removed' ? '-' : c.status === 'modified' ? '~' : '';
-      const connectedNets = [...(compToNets.get(c.des) ?? [])].join(',');
-      return `<g class="sch-comp" data-id="${escapeHtml(c.des)}" data-nets="${escapeHtml(connectedNets)}">
-        <rect x="${(sx - bw / 2).toFixed(1)}" y="${(sy - bh / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="rgba(59,130,246,0.12)" stroke="${stroke}" stroke-width="${Math.max(1.2, span * 0.004).toFixed(1)}" />
-        <text x="${sx.toFixed(1)}" y="${(sy - bh * 0.1).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-size="${fontSz.toFixed(1)}" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escapeHtml(prefix + c.des)}</text>
-        <text x="${sx.toFixed(1)}" y="${(sy + bh * 0.28).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="${(fontSz * 0.72).toFixed(1)}" font-family="ui-monospace,Consolas,monospace">${escapeHtml((c.value || '').slice(0, 12))}</text>
-      </g>`;
-    })
-    .join('\n');
-
-  const svg = `<svg id="sch-svg" viewBox="${minX.toFixed(1)} ${minY.toFixed(1)} ${width.toFixed(1)} ${height.toFixed(1)}" class="cad-svg">
-    <defs>
-      <pattern id="schGrid" width="25" height="25" patternUnits="userSpaceOnUse">
-        <path d="M 25 0 L 0 0 0 25" fill="none" class="grid-line" stroke-width="0.6" />
-      </pattern>
-    </defs>
-    <rect x="${(minX - width).toFixed(1)}" y="${(minY - height).toFixed(1)}" width="${(width * 3).toFixed(1)}" height="${(height * 3).toFixed(1)}" fill="url(#schGrid)" />
-    <g class="layer-sch-wires">${wireSvg}</g>
-    <g class="layer-sch-comps">${compSvg}</g>
-  </svg>`;
-
-  return { svg, viewBox: { minX, minY, width, height } };
-}
-
 export function renderHtmlDiffReport(
   base: CircuitIR,
   target: CircuitIR,
@@ -651,7 +534,9 @@ export function renderHtmlDiffReport(
   guard?: GuardReport,
 ): string {
   const { svg: pcbSvg, viewBox } = renderRealPcbSvg(base, target, diff);
-  const { svg: schSvg, viewBox: schViewBox } = renderRealSchematicSvg(base, target, diff);
+  const firstSheet = renderRealSchematicSvg(base, target, diff);
+  const pages = [firstSheet, ...firstSheet.sheets.slice(1).map(sheetFile =>
+    renderRealSchematicSvg(base, target, diff, { sheetFile }))];
 
   const compRows = diff.components
     .map((c) => {
@@ -664,7 +549,7 @@ export function renderHtmlDiffReport(
             : c.changes
                 .map((ch) => `${ch.field}: ${JSON.stringify(ch.before)} → ${JSON.stringify(ch.after)}`)
                 .join('; ');
-      return `<tr onclick="focusComponent('${escapeHtml(c.designator)}', this)">
+      return `<tr data-ref="${escapeHtml(c.designator)}" onclick="focusComponent(this.dataset.ref, this)">
         <td><span class="tag tag-${c.kind}">${c.kind.toUpperCase()}</span></td>
         <td class="mono bold">${escapeHtml(c.designator)}</td>
         <td>${escapeHtml(detail)}</td>
@@ -680,7 +565,7 @@ export function renderHtmlDiffReport(
       ]
         .filter(Boolean)
         .join(' | ');
-      return `<tr onclick="focusNet('${escapeHtml(n.name)}', this)">
+      return `<tr data-ref="${escapeHtml(n.name)}" onclick="focusNet(this.dataset.ref, this)">
         <td><span class="tag tag-${n.kind}">${n.kind.toUpperCase()}</span></td>
         <td class="mono bold">${escapeHtml(n.name)}</td>
         <td class="mono small">${escapeHtml(delta || '—')}</td>
@@ -917,6 +802,14 @@ export function renderHtmlDiffReport(
     .v-warning { color: #e3b341; margin-bottom: 4px; }
     .rollback-box { border-top: 1px solid var(--border); padding: 8px 12px; background: #1e1e1e; }
     .rollback-box pre { margin: 4px 0 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #60a5fa; white-space: pre-wrap; }
+    body:not(.show-sch) #sheet-select, body:not(.show-sch) #full-sheet,
+    .show-sch #btn-theme, .show-sch #board-select, .show-sch .cad-toolbar .tool-group:last-child { display:none !important; }
+    #sheet-select { background:#2b3037; color:#eee; font-size:12px; max-width:220px; border:1px solid #555; border-radius:3px; padding:3px; }
+    .show-sch .cad-stage { background:white; }
+    .show-sch .has-highlight .sch-wire { opacity:0.24; }
+    .show-sch .has-highlight .sch-wire.focused { stroke:#006eff; fill:#006eff; opacity:1; }
+    .sch-comp[data-status="removed"] { opacity:0.42; stroke-dasharray:3 2; }
+    .show-sch .sch-comp.focused text { fill:#006dff; }
   </style>
 </head>
 <body>
@@ -941,6 +834,8 @@ export function renderHtmlDiffReport(
           <div class="tool-group">
             <button class="btn active" id="btn-view-pcb" onclick="switchCadView('pcb')">PCB 视图</button>
             <button class="btn" id="btn-view-sch" onclick="switchCadView('sch')">原理图视图</button>
+            <select id="sheet-select" aria-label="原理图页"></select>
+            <button class="btn btn-xs" id="full-sheet" onclick="vb = { ...viewSvgs.sch.sheetBox }; applyVB()">整页图框</button>
             <button class="btn" onclick="resetView()">适应画布</button>
             <button class="btn" onclick="zoomBy(0.8)">放大 +</button>
             <button class="btn" onclick="zoomBy(1.25)">缩小 -</button>
@@ -1033,7 +928,15 @@ export function renderHtmlDiffReport(
   <script>
     const viewSvgs = {
       pcb: { svg: ${JSON.stringify(pcbSvg)}, viewBox: ${JSON.stringify(viewBox)} },
-      sch: { svg: ${JSON.stringify(schSvg)}, viewBox: ${JSON.stringify(schViewBox)} },
+      sch: null,
+    };
+    const sheets = ${JSON.stringify(pages).replace(/</g,'\\u003c')};
+    viewSvgs.sch = sheets[0];
+    const pageSelect = document.getElementById('sheet-select');
+    sheets.forEach((sheet,i) => pageSelect.add(new Option(sheet.file || '原理图', String(i))));
+    pageSelect.onchange = () => {
+      viewSvgs.sch = sheets[Number(pageSelect.value)];
+      switchCadView('sch');
     };
     let activeView = 'pcb';
     let initVB = { ...viewSvgs.pcb.viewBox };
@@ -1049,6 +952,8 @@ export function renderHtmlDiffReport(
     }
     function switchCadView(name) {
       activeView = name;
+      document.body.classList.toggle('show-sch', name === 'sch');
+      stage.classList.remove('has-highlight');
       const entry = viewSvgs[name];
       if (!entry) return;
       document.getElementById('btn-view-pcb').classList.toggle('active', name === 'pcb');
@@ -1124,16 +1029,25 @@ export function renderHtmlDiffReport(
         } catch {}
       }
       if (!Number.isFinite(minX)) return;
-      const bw = Math.max(maxX - minX, 200);
-      const bh = Math.max(maxY - minY, 140);
-      const pad = Math.max(bw, bh) * 0.45;
+      const sch = document.body.classList.contains('show-sch');
+      const bw = Math.max(maxX - minX, sch ? 78 : 200);
+      const bh = Math.max(maxY - minY, sch ? 48 : 140);
+      const pad = Math.max(bw, bh) * (sch ? 0.18 : 0.45);
       vb.width = bw + pad * 2;
       vb.height = bh + pad * 1.4;
-      vb.minX = minX - pad;
-      vb.minY = minY - pad * 0.7;
+      vb.minX = (minX + maxX - vb.width) / 2;
+      vb.minY = (minY + maxY - vb.height) / 2;
       applyVB();
     }
+    function locateSheet(field, value) {
+      if (activeView !== 'sch' || viewSvgs.sch[field].includes(value)) return;
+      const i = sheets.findIndex(s => s[field].includes(value));
+      if (i === -1) return;
+      pageSelect.value = String(i);
+      pageSelect.onchange();
+    }
     function focusComponent(id, rowEl) {
+      locateSheet('refs', id);
       clearHighlight();
       if (rowEl) rowEl.classList.add('selected');
       const matches = [...stage.querySelectorAll('.pcb-comp[data-id="' + CSS.escape(id) + '"], .sch-comp[data-id="' + CSS.escape(id) + '"]')];
@@ -1143,6 +1057,7 @@ export function renderHtmlDiffReport(
       frameElements(matches);
     }
     function focusNet(netName, rowEl) {
+      locateSheet('nets', netName);
       clearHighlight();
       if (rowEl) rowEl.classList.add('selected');
       const matched = [];
@@ -1154,6 +1069,7 @@ export function renderHtmlDiffReport(
       });
       if (matched.length > 0) {
         stage.classList.add('has-highlight');
+        if (activeView === 'sch') frameElements(matched);
       }
     }
   </script>

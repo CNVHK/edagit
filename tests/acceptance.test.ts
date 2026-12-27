@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  createCheckpoint,
+  resolveSnapshot,
   diffCircuits,
   evaluateGuard,
   loadGuardPolicy,
@@ -223,6 +225,35 @@ describe('edagit MVP Acceptance Suite (TC-01 ~ TC-04)', () => {
 
     const afterReport = evaluateGuard(baseIR, afterIR, POLICY);
     expect(afterReport.passed).toBe(true);
+  });
+
+  it('keeps previous checkpoints intact and rejects invalid snapshot names', () => {
+    const dir = createTempDir('edagit-cp-');
+    writeProject(dir, { 'test.esch2': BASE_SCH });
+    const cp = createCheckpoint(dir, '改版前');
+    writeProject(dir, { 'test.esch2': 'later' });
+    expect(() => createCheckpoint(dir, cp.name)).toThrow();
+    expect(fs.readFileSync(path.join(cp.dir, 'test.esch2'), 'utf8')).toBe(BASE_SCH);
+    for (const name of ['..', '.', 'a/b', 'a\\b', 'test:1']) {
+      expect(() => createCheckpoint(dir, name)).toThrow('Invalid checkpoint');
+      expect(() => resolveSnapshot('checkpoint:' + name, dir)).toThrow('Invalid checkpoint');
+    }
+  });
+
+  it('preserves advanced YAML switches and refuses ambiguous rollback requests before writing', () => {
+    const dir = createTempDir('edagit-config-');
+    const checks = {
+      checkLayerFlip: false, checkStackupChange: false, checkDecouplingRemoved: false,
+      checkFootprintChange: false, checkBomValuePartSync: false,
+    };
+    writeProject(dir, { 'policy.yaml': JSON.stringify({ ...POLICY, checks }), 'main.esch2': BASE_SCH });
+    const policy = loadGuardPolicy(path.join(dir, 'policy.yaml')).policy!;
+    expect(policy.checks).toMatchObject(checks);
+    const ir = parseEprj3Directory(dir);
+    expect(() => performScopedRollback(ir, ir, { module: 'mcu' })).toThrow('requires');
+    expect(() => performScopedRollback(ir, ir, { module: 'typo' }, { policy })).toThrow('Unknown');
+    expect(() => performScopedRollback(ir, ir, { domain: 'pbc' as 'pcb' })).toThrow('domain');
+    expect(fs.existsSync(path.join(dir, '.edagit'))).toBe(false);
   });
 
   it('TC-04: gracefully handles corrupted V3 log lines, missing BOM fields, and invalid policy YAML', () => {

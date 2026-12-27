@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import YAML from 'yaml';
 import { parseEprj3Directory } from '../parser/eprj3.js';
 import { diffCircuits } from '../diff/engine.js';
@@ -39,7 +39,7 @@ program
   .description(
     'Semantic Git diff, guardrail policy checks, scoped rollback, and MCP server for EasyEDA Pro (.eprj3).',
   )
-  .version('0.2.0');
+  .version('0.3.0');
 
 program
   .command('doctor')
@@ -118,7 +118,7 @@ program
   .command('diff')
   .description('Compute circuit semantic diff between two directories, checkpoints, or Git refs')
   .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD~1)')
-  .argument('[target]', 'Target directory, checkpoint:<name>, or Git ref', '.')
+  .argument('[target]', 'Target directory, checkpoint:<name>, or Git ref')
   .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
   .option('--json', 'Output machine-readable JSON')
   .option('--md', 'Output PR-ready Markdown report')
@@ -126,11 +126,11 @@ program
   .action(
     (
       base: string,
-      target: string,
+      target: string | undefined,
       opts: { project: string; json?: boolean; md?: boolean; html?: string },
     ) => {
       const baseSnap = resolveSnapshot(base, opts.project);
-      const targetSnap = resolveSnapshot(target, opts.project);
+      const targetSnap = resolveSnapshot(target ?? opts.project, opts.project);
       try {
         const baseIR = parseEprj3Directory(baseSnap.dir);
         const targetIR = parseEprj3Directory(targetSnap.dir);
@@ -143,7 +143,7 @@ program
           const html = renderHtmlDiffReport(baseIR, targetIR, diff);
           const outPath = path.resolve(opts.html);
           fs.writeFileSync(outPath, html, 'utf8');
-          console.log(`Wrote HTML visual diff report to ${outPath}`);
+          if (!opts.json && !opts.md) console.log(`Wrote HTML visual diff report to ${outPath}`);
         }
 
         if (opts.json) {
@@ -164,19 +164,19 @@ program
   .command('check')
   .description('Run guardrail policy & electrical integrity checks between base and target')
   .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD)')
-  .argument('[target]', 'Target directory or Git ref', '.')
+  .argument('[target]', 'Target directory or Git ref')
   .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
-  .option('-p, --policy <file>', 'Path to eda-guard.yaml policy file', 'eda-guard.yaml')
+  .option('-p, --policy <file>', 'Path to policy (default: <project>/eda-guard.yaml)')
   .option('--html <file>', 'Write standalone interactive HTML report with guardrail findings')
   .option('--drc', 'Also attempt online PCB DRC check via installed EasyEDA Pro CLI')
   .option('--json', 'Output machine-readable JSON report')
   .action(
     (
       base: string,
-      target: string,
-      opts: { project: string; policy: string; html?: string; drc?: boolean; json?: boolean },
+      target: string | undefined,
+      opts: { project: string; policy?: string; html?: string; drc?: boolean; json?: boolean },
     ) => {
-      const loaded = loadGuardPolicy(opts.policy);
+      const loaded = loadGuardPolicy(opts.policy ?? path.join(opts.project, 'eda-guard.yaml'));
       if (!loaded.policy) {
         if (opts.json) {
           console.log(JSON.stringify({ passed: false, error: loaded.error }, null, 2));
@@ -188,7 +188,7 @@ program
       }
 
       const baseSnap = resolveSnapshot(base, opts.project);
-      const targetSnap = resolveSnapshot(target, opts.project);
+      const targetSnap = resolveSnapshot(target ?? opts.project, opts.project);
       try {
         const baseIR = parseEprj3Directory(baseSnap.dir);
         const targetIR = parseEprj3Directory(targetSnap.dir);
@@ -203,10 +203,10 @@ program
           fs.writeFileSync(outPath, html, 'utf8');
         }
 
-        const drcResult = opts.drc ? runEasyEdaDrcCheck(opts.project) : undefined;
+        const drcResult = opts.drc ? runEasyEdaDrcCheck(targetSnap.dir) : undefined;
 
         if (opts.json) {
-          console.log(JSON.stringify(drcResult ? { ...report, drc: drcResult } : report, null, 2));
+          console.log(JSON.stringify(drcResult ? { ...report, passed: report.passed && (!drcResult.executed || drcResult.passed), drc: drcResult } : report, null, 2));
         } else {
           console.log(formatGuardTerminal(report));
           if (drcResult) {
@@ -242,7 +242,7 @@ program
   .option('--components <list>', 'Comma-separated designators to rollback (e.g. U1,R3)')
   .option('--nets <list>', 'Comma-separated net names to rollback (e.g. NRST,VCC_3V3)')
   .option('--rules', 'Also rollback downgraded/changed .ecfg design rules')
-  .option('--domain <domain>', 'Rollback domain: all, sch, or pcb', 'all')
+  .addOption(new Option('--domain <domain>', 'Rollback domain').choices(['all', 'sch', 'pcb']).default('all'))
   .option('--dry-run', 'Preview rollback without writing files')
   .option('--json', 'Output JSON summary')
   .action(
@@ -261,8 +261,8 @@ program
       },
     ) => {
       let policy: GuardPolicy | undefined;
-      if (opts.policy) {
-        const loaded = loadGuardPolicy(opts.policy);
+      if (opts.policy || opts.scope !== undefined) {
+        const loaded = loadGuardPolicy(opts.policy ?? path.join(targetDir, 'eda-guard.yaml'));
         if (!loaded.policy) {
           console.error(`Policy Error: ${loaded.error}`);
           process.exitCode = 2;
@@ -271,10 +271,16 @@ program
         policy = loaded.policy;
       }
 
+      const module = opts.scope?.startsWith('module:') ? opts.scope.slice('module:'.length) : opts.scope;
+      if (module !== undefined && (!module || !policy || !Object.hasOwn(policy.modules, module))) {
+        console.error(`Unknown rollback module: ${module}`);
+        process.exitCode = 2;
+        return;
+      }
       const baseSnap = resolveSnapshot(base, targetDir);
       try {
         const scope: RollbackScope = {
-          module: opts.scope?.startsWith('module:') ? opts.scope.slice('module:'.length) : opts.scope,
+          module,
           components: opts.components
             ? opts.components
                 .split(',')
@@ -302,11 +308,11 @@ program
           console.log(JSON.stringify(result, null, 2));
         } else {
           console.log(
-            `${result.dryRun ? '[DRY-RUN] ' : ''}Rollback complete: ` +
+            (result.dryRun ? '[DRY-RUN] Rollback preview: ' : 'Rollback complete: ') +
               `${result.restoredComponents.length} component(s), ` +
               `${result.restoredNets.length} net(s), ` +
-              `${result.restoredRules.length} rule(s) restored ` +
-              `(${result.writtenRecords} compensating record(s) written` +
+              `${result.restoredRules.length} rule(s) ` +
+              `(${result.writtenRecords} compensating record(s) ${result.dryRun ? 'planned, no files written' : 'written'}` +
               `${result.undoId ? `, undoId: ${result.undoId}` : ''}).`,
           );
         }
@@ -354,11 +360,11 @@ program
         console.log(JSON.stringify(result, null, 2));
       } else {
         console.log(
-          `${result.dryRun ? '[DRY-RUN] ' : ''}Undo complete (${result.undoId}): ` +
+          `${result.dryRun ? '[DRY-RUN] Undo preview' : 'Undo complete'} (${result.undoId}): ` +
             `${result.revertedComponents.length} component(s), ` +
             `${result.revertedNets.length} net(s), ` +
-            `${result.revertedRules.length} rule(s) re-applied ` +
-            `(${result.writtenRecords} compensating record(s) written).`,
+            `${result.revertedRules.length} rule(s) ` +
+            `(${result.writtenRecords} compensating record(s) ${result.dryRun ? 'planned, no files written' : 'written'}).`,
         );
       }
     },
@@ -518,13 +524,15 @@ program
           : undefined;
 
         const cliInfo = detectEasyEdaCli();
-        const drcResult = opts.drc ? runEasyEdaDrcCheck(opts.project) : undefined;
-        if (guard && !guard.passed && !opts.force) {
+        const drcResult = opts.drc ? runEasyEdaDrcCheck(targetSnap.dir) : undefined;
+        const drcFailed = drcResult?.executed && !drcResult.passed;
+        if (((guard && !guard.passed) || drcFailed) && !opts.force) {
           if (opts.json) {
             console.log(JSON.stringify({ passedGuard: false, guard, drc: drcResult ?? null }, null, 2));
           } else {
-            console.log(formatGuardTerminal(guard));
-            console.error('\nRelease blocked by guardrail policy. Fix violations or pass --force.');
+            if (guard) console.log(formatGuardTerminal(guard));
+            if (drcResult) console.error(drcResult.summary);
+            console.error('\nRelease blocked. Fix violations or pass --force.');
           }
           process.exitCode = 1;
           return;
@@ -583,7 +591,7 @@ program
   .command('explain')
   .description('Generate engineer-readable review explanation (OpenAI-compatible LLM with automatic deterministic fallback)')
   .argument('<base>', 'Base directory, checkpoint:<name>, or Git ref (e.g. HEAD)')
-  .argument('[target]', 'Target directory or Git ref', '.')
+  .argument('[target]', 'Target directory or Git ref')
   .option('--project <dir>', 'Project root used when resolving Git refs or checkpoints', '.')
   .option('-p, --policy <file>', 'Optional path to eda-guard.yaml policy file')
   .option('--model <name>', 'Override EDAGIT_LLM_MODEL')
@@ -594,7 +602,7 @@ program
   .action(
     async (
       base: string,
-      target: string,
+      target: string | undefined,
       opts: {
         project: string;
         policy?: string;
@@ -617,7 +625,7 @@ program
       }
 
       const baseSnap = resolveSnapshot(base, opts.project);
-      const targetSnap = resolveSnapshot(target, opts.project);
+      const targetSnap = resolveSnapshot(target ?? opts.project, opts.project);
       try {
         const baseIR = parseEprj3Directory(baseSnap.dir);
         const targetIR = parseEprj3Directory(targetSnap.dir);

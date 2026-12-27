@@ -8,6 +8,7 @@ import {
   parseEprj3Directory,
   performScopedRollback,
   renderRealPcbSvg,
+  renderRealSchematicSvg,
   undoLastRollback,
   type GuardPolicy,
 } from '../src/index.js';
@@ -203,7 +204,7 @@ describe('EasyEDA Pro Advanced PCB & Schematic Coverage', () => {
         '{"type":"COMPONENT","ticket":6,"id":"np2"}||{"x":200,"y":100}|',
         '{"type":"ATTR","ticket":7,"id":"np2n"}||{"parentId":"np2","key":"Global Net Name","value":"SPI_CLK"}|',
         '{"type":"ATTR","ticket":8,"id":"np2s"}||{"parentId":"np2","key":"Symbol","value":"sym_pin1"}|',
-        '{"type":"LINE","ticket":9,"id":"w2"}||{"startX":100,"startY":100,"endX":200,"endY":100}|',
+        '{"type":"LINE","ticket":9,"id":"w1"}||{"startX":100,"startY":100,"endX":200,"endY":100}|',
       ].join('\n') + '\n',
       'utf8',
     );
@@ -237,6 +238,13 @@ describe('EasyEDA Pro Advanced PCB & Schematic Coverage', () => {
 
     const baseIR = parseEprj3Directory(workDir);
     expect(baseIR.nets.get('SPI_CLK')?.pins).toEqual(['U1.1', 'U2.1']);
+    expect(baseIR.schematic.wires.size).toBe(2);
+    const page = renderRealSchematicSvg(baseIR, baseIR, diffCircuits(baseIR, baseIR), { sheetFile: 'sch/Page2.esch2' });
+    expect(page.sheets).toHaveLength(2);
+    expect(page.svg).toContain('data-id="U2"');
+    expect(page.svg).not.toContain('data-id="U1"');
+    expect(page.svg).toContain('data-net="SPI_CLK"');
+    expect(() => performScopedRollback(baseIR, baseIR, { components: ['U1'] })).toThrow(/one PCB/);
     expect(baseIR.pcb.boards).toEqual(['pcb/BoardA.epcb2', 'pcb/BoardB.epcb2']);
     expect(baseIR.panel.files.get('panel/Panel1.epan2')?.vcutCount).toBe(1);
 

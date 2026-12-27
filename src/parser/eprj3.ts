@@ -16,12 +16,15 @@ import type {
   PcbPolygonRegionEntity,
   PcbStackupLayerEntity,
   SchematicGeometry,
+  SchWireSegmentEntity,
   V3LogRecord,
 } from '../types.js';
 import { parseV3Log } from './v3log.js';
 
 interface DeviceLibraryMeta {
   uuid: string;
+  symbol?: string;
+  footprintUuid?: string;
   title?: string;
   value?: string;
   footprint?: string;
@@ -30,6 +33,8 @@ interface DeviceLibraryMeta {
 
 interface SymbolPinDef {
   num: string;
+  partId?: string;
+  axis: number;
   x: number;
   y: number;
 }
@@ -41,7 +46,7 @@ interface SchPageConnectivity {
   maxTicket: number;
   pins: Array<{ pinId: string; x: number; y: number }>;
   flags: Array<{ netName: string; x: number; y: number }>;
-  wires: Array<{ x1: number; y1: number; x2: number; y2: number; netName?: string }>;
+  wires: SchWireSegmentEntity[];
 }
 
 function pointToSegmentDist(
@@ -68,15 +73,16 @@ function transformSchPin(
   cy: number,
   rotDeg: number,
   mirror: boolean,
+  pageAxis: number,
 ): { x: number; y: number } {
   const lx = mirror ? -pin.x : pin.x;
-  const ly = pin.y;
-  const rad = (rotDeg * Math.PI) / 180;
+  const ly = pin.y * pin.axis;
+  const rad = (-rotDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   return {
     x: cx + lx * cos - ly * sin,
-    y: cy + lx * sin + ly * cos,
+    y: cy + (lx * sin + ly * cos) * pageAxis,
   };
 }
 
@@ -415,7 +421,7 @@ function parsePolygonRegion(
   };
 }
 
-export function parseEprj3Directory(rootDir: string): CircuitIR {
+export function parseEprj3Directory(rootDir: string, options?: { boardFile?: string }): CircuitIR {
   const absRoot = path.resolve(rootDir);
   const diagnostics: ParseDiagnostic[] = [];
   const components = new Map<string, ComponentEntity>();
@@ -475,10 +481,29 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     : path.basename(absRoot);
 
   // Parse all .esch2 first, then .epcb2 (so PCB physical coords & PAD_NET netlist enrich schematic components)
-  const pcbFiles = allFiles.filter((f) => f.endsWith('.epcb2')).sort();
+  const boardFile = options?.boardFile;
+  const pcbFiles = allFiles.filter(f => f.endsWith('.epcb2') && (!boardFile || f === boardFile)).sort();
   pcb.boards.push(...pcbFiles);
+  // Select the board before materializing maps. Different layouts commonly reuse record IDs.
+  let schFolders: Set<string> | undefined;
+  if (boardFile && allFiles.filter(f => f.endsWith('.epcb2')).length > 1) {
+    schFolders = new Set();
+  }
+  if (boardFile && projectFile && schFolders) {
+    try {
+      const { profile } = JSON.parse(fs.readFileSync(path.join(absRoot, projectFile), 'utf8'));
+      const layouts = Object.values<Record<string, unknown>>(profile?.pcbs ?? {});
+      const layout = layouts.find(p => p.title === path.basename(boardFile, '.epcb2'));
+      if (layout) {
+        schFolders = new Set(Object.values<Record<string, unknown>>(profile.schematics ?? {})
+          .filter(s => layout.board && s.board === layout.board).map(s => String(s.name)));
+      }
+    } catch {
+      // Without an explicit link, keep this layout PCB-only to avoid cross-board writes.
+    }
+  }
   const v3Files = [
-    ...allFiles.filter((f) => f.endsWith('.esch2')).sort(),
+    ...allFiles.filter(f => f.endsWith('.esch2') && (!schFolders || schFolders.has(f.split('/')[1]!))).sort(),
     ...pcbFiles,
   ];
 
@@ -573,6 +598,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             }
           }
         }
+        const canvas = [...sec.activeRecords.values()].find(r => r.meta.type === 'CANVAS')?.payload;
         const pins: SymbolPinDef[] = [];
         for (const rec of sec.activeRecords.values()) {
           if (rec.meta.type.toUpperCase() !== 'PIN') continue;
@@ -584,7 +610,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             asString(rec.payload.num) ??
             rec.meta.id ??
             '';
-          if (num) pins.push({ num, x, y });
+          if (num) pins.push({ num, partId: asString(rec.payload.partId),
+            x: x - (asNumber(canvas?.originX) ?? 0), y: y - (asNumber(canvas?.originY) ?? 0),
+            axis: (canvas?.yAxisDirection ?? rec.payload.yAxisDirection) === 'up' ? -1 : 1,
+          });
         }
         if (pins.length > 0) {
           symbolLib.set(sec.docUuid, pins);
@@ -603,6 +632,8 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       const fpParsed = parseJsonNameField(attrs.FootprintName);
       deviceLib.set(sec.docUuid, {
         uuid: sec.docUuid,
+        symbol: asString(attrs.Symbol),
+        footprintUuid: asString(attrs.Footprint),
         title: asString(p.title),
         value: asString(attrs.Value) ?? asString(attrs.Name) ?? asString(p.title),
         footprint: fpParsed.name ?? asString(attrs.Footprint),
@@ -638,6 +669,8 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         }
       }
 
+      const pageAxis = sec.docType === 'SCH_PAGE' && [...sec.activeRecords.values()].some(
+        rec => rec.payload.yAxisDirection === 'up') ? -1 : 1;
       const compIdToDesignator = new Map<string, string>();
       const schPageConn: SchPageConnectivity | undefined =
         sec.docType === 'SCH_PAGE'
@@ -697,10 +730,13 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           continue;
         }
 
+        const deviceName = parseJsonNameField((p.attrs as Record<string,unknown> | undefined)?.DeviceName);
+        const deviceId = attrValues.get('Device') || deviceName.uuid;
+        const symUuid = attrValues.get('Symbol') || (deviceId && deviceLib.get(deviceId)?.symbol);
+        const symPins = schPageConn && symUuid ? symbolLib.get(symUuid)?.filter(pin =>
+          !pin.partId || !p.partId || pin.partId === p.partId) : undefined;
         if (isNonBomSymbol(record, attrValues, Boolean(directDesignator))) {
           if (schPageConn) {
-            const symUuid = attrValues.get('Symbol');
-            const symPins = symUuid ? symbolLib.get(symUuid) : undefined;
             const flagName =
               attrValues.get('Global Net Name') ?? attrValues.get('Name') ?? asString(p.name);
             const cx = asNumber(p.x);
@@ -709,7 +745,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
               const rot = asNumber(p.rotation) ?? asNumber(p.angle) ?? 0;
               const mirror = Boolean(p.mirror) || Boolean(p.mirrorX) || Boolean(p.isMirror);
               for (const pin of symPins) {
-                const pt = transformSchPin(pin, cx, cy, rot, mirror);
+                const pt = transformSchPin(pin, cx, cy, rot, mirror, pageAxis);
                 schPageConn.flags.push({ netName: flagName, x: pt.x, y: pt.y });
               }
             }
@@ -726,36 +762,29 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         compIdToDesignator.set(recordId, designator);
 
         if (schPageConn) {
-          const symUuid = attrValues.get('Symbol');
-          const symPins = symUuid ? symbolLib.get(symUuid) : undefined;
           const cx = asNumber(p.x);
           const cy = asNumber(p.y);
           if (symPins && symPins.length > 0 && cx !== undefined && cy !== undefined) {
             const rot = asNumber(p.rotation) ?? asNumber(p.angle) ?? 0;
             const mirror = Boolean(p.mirror) || Boolean(p.mirrorX) || Boolean(p.isMirror);
             for (const pin of symPins) {
-              const pt = transformSchPin(pin, cx, cy, rot, mirror);
+              const pt = transformSchPin(pin, cx, cy, rot, mirror, pageAxis);
               schPageConn.pins.push({ pinId: `${designator}.${pin.num}`, x: pt.x, y: pt.y });
             }
           }
         }
 
         // Inherit metadata from embedded DEVICE library if present
-        const attrsObj =
-          typeof p.attrs === 'object' && p.attrs !== null
-            ? (p.attrs as Record<string, unknown>)
-            : {};
-        const devNameParsed = parseJsonNameField(attrsObj.DeviceName);
-        const devUuid = attrValues.get('Device') ?? devNameParsed.uuid;
-        const devMeta = devUuid ? deviceLib.get(devUuid) : undefined;
+        const devMeta = deviceId ? deviceLib.get(deviceId) : undefined;
 
         const existing = components.get(designator);
+        const nameAttr = attrValues.get('Name');
         const value =
           asString(p.value) ??
           attrValues.get('Value') ??
-          attrValues.get('Name') ??
-          devNameParsed.name ??
+          (nameAttr?.startsWith('={') ? undefined : nameAttr) ??
           devMeta?.value ??
+          deviceName.name ??
           existing?.value ??
           '';
         const footprint =
@@ -795,7 +824,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
             ? {
                 recordId,
                 sectionIndex: sec.sectionIndex,
-                footprintUuid: attrValues.get('Footprint'),
+                footprintUuid: attrValues.get('Footprint') ?? devMeta?.footprintUuid,
                 x: pcbX,
                 y: pcbY,
                 angle: asNumber(p.angle) ?? asNumber(p.rotation),
@@ -902,7 +931,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           const y2 = asNumber(p.endY) ?? asNumber(p.y2);
           if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
             const lineGroup = asString(p.lineGroup);
-            schematic.wires.set(recordId, {
+            const wire: SchWireSegmentEntity = {
               recordId,
               x1,
               y1,
@@ -910,16 +939,10 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
               y2,
               lineGroup,
               filePath: relPath,
-            });
-            if (schPageConn) {
-              schPageConn.wires.push({
-                x1,
-                y1,
-                x2,
-                y2,
-                netName: lineGroup ? wireGroupNetName.get(lineGroup) : undefined,
-              });
-            }
+              netName: lineGroup ? wireGroupNetName.get(lineGroup) : undefined,
+            };
+            schematic.wires.set(relPath + ':' + recordId, wire);
+            schPageConn?.wires.push(wire);
           }
         } else if (sec.docType === 'PCB' && recordType === 'POLY') {
           const polyType = (asString(p.polyType) ?? '').toUpperCase();
@@ -1150,10 +1173,19 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
 
     // Cluster points within tolerance TOL
     const nodes: Array<{ x: number; y: number }> = [];
+    const bins = new Map<string, number[]>();
     const getNode = (x: number, y: number): number => {
-      for (let i = 0; i < nodes.length; i++) {
-        if (Math.hypot(nodes[i]!.x - x, nodes[i]!.y - y) <= TOL) return i;
+      const bx = Math.floor(x / TOL), by = Math.floor(y / TOL);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        for (const index of bins.get((bx + i) + ',' + (by + j)) ?? []) {
+          const node = nodes[index]!;
+          if (Math.hypot(node.x - x, node.y - y) <= TOL) return index;
+        }
       }
+      const key = bx + ',' + by;
+      const bucket = bins.get(key) ?? [];
+      bucket.push(nodes.length);
+      bins.set(key, bucket);
       nodes.push({ x, y });
       return nodes.length - 1;
     };
@@ -1161,6 +1193,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     const pinEntries = page.pins.map((p) => ({ pinId: p.pinId, node: getNode(p.x, p.y), x: p.x, y: p.y }));
     const flagEntries = page.flags.map((f) => ({ netName: f.netName, node: getNode(f.x, f.y), x: f.x, y: f.y }));
     const wireEntries = page.wires.map((w) => ({
+      wire: w,
       n1: getNode(w.x1, w.y1),
       n2: getNode(w.x2, w.y2),
       x1: w.x1,
@@ -1193,20 +1226,39 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       union(w.n1, w.n2);
     }
 
-    // Handle T-junctions: if any node lies on any wire segment within TOL, union them
-    for (let ni = 0; ni < nodes.length; ni++) {
-      const pt = nodes[ni]!;
-      for (const w of wireEntries) {
-        if (ni === w.n1 || ni === w.n2) continue;
-        const minX = Math.min(w.x1, w.x2) - TOL;
-        const maxX = Math.max(w.x1, w.x2) + TOL;
-        const minY = Math.min(w.y1, w.y2) - TOL;
-        const maxY = Math.max(w.y1, w.y2) + TOL;
-        if (pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) continue;
-        if (pointToSegmentDist(pt.x, pt.y, w.x1, w.y1, w.x2, w.y2) <= TOL) {
-          union(ni, w.n1);
-        }
+    // Query the narrower coordinate range. A crossing with no endpoint is not a junction.
+    const sorted = (axis: 'x' | 'y') => nodes.map((p, i) => ({ v: p[axis], i })).sort((a,b) => a.v - b.v);
+    const xs = sorted('x'), ys = sorted('y');
+    const degree = nodes.map(() => 0);
+    const anchors = new Map<number, SchWireSegmentEntity>();
+    for (const p of [...pinEntries, ...flagEntries]) degree[p.node]!++;
+    for (const w of wireEntries) {
+      for (const n of [w.n1, w.n2]) {
+        degree[n]!++;
+        anchors.set(n, w.wire);
       }
+      const useX = Math.abs(w.x1 - w.x2) < Math.abs(w.y1 - w.y2);
+      const index = useX ? xs : ys;
+      const a = useX ? w.x1 : w.y1, b = useX ? w.x2 : w.y2;
+      const low = Math.min(a, b) - TOL, high = Math.max(a, b) + TOL;
+      let l = 0, r = index.length;
+      while (l < r) {
+        const m = (l + r) >>> 1;
+        if (index[m]!.v < low) l = m + 1;
+        else r = m;
+      }
+      for (; l < index.length && index[l]!.v <= high; l++) {
+        const ni = index[l]!.i;
+        if (ni === w.n1 || ni === w.n2) continue;
+        const pt = nodes[ni]!;
+        if (pointToSegmentDist(pt.x, pt.y, w.x1, w.y1, w.x2, w.y2) > TOL) continue;
+        union(ni, w.n1);
+        degree[ni]! += 2;
+        anchors.set(ni, w.wire);
+      }
+    }
+    for (const [n, wire] of anchors) {
+      if (degree[n]! >= 3) (wire.junctions ??= []).push(nodes[n]!);
     }
 
     // Union power/net-flag points sharing the same netName
@@ -1253,10 +1305,12 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
     }
 
     // Track pin overlap per group against existing auto-generated '$' nets
-    const implicitGroups: Array<{ sortedPins: string[] }> = [];
-    for (const g of groups.values()) {
+    const implicitGroups: Array<{ sortedPins: string[]; root: number }> = [];
+    const resolved = new Map<number, string>();
+    for (const [root, g] of groups) {
       const sortedPins = [...g.pins].sort();
       if (g.names.size > 0) {
+        resolved.set(root, [...g.names][0]!);
         for (const name of g.names) {
           if (sortedPins.length === 0 && !nets.has(name)) continue;
           const existing = nets.get(name);
@@ -1275,7 +1329,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           });
         }
       } else if (sortedPins.length >= 2) {
-        implicitGroups.push({ sortedPins });
+        implicitGroups.push({ sortedPins, root });
       }
     }
 
@@ -1293,7 +1347,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       }
     }
 
-    for (const { sortedPins } of implicitGroups) {
+    for (const { sortedPins, root } of implicitGroups) {
       const overlap = new Map<string, number>();
       for (const pin of sortedPins) {
         for (const en of existingPinToNets.get(pin) ?? []) {
@@ -1319,6 +1373,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
       }
 
       if (matchedNet) {
+        resolved.set(root, matchedNet);
         const existing = nets.get(matchedNet)!;
         const mergedPins = [...new Set([...existing.pins, ...sortedPins])].sort();
         nets.set(matchedNet, { ...existing, pins: mergedPins });
@@ -1327,6 +1382,7 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
           sortedPins.length > 3
             ? `SCH_NET(${sortedPins.slice(0, 3).join(',')},+${sortedPins.length - 3})`
             : `SCH_NET(${sortedPins.join(',')})`;
+        resolved.set(root, label);
         const existing = nets.get(label);
         const mergedPins = existing
           ? [...new Set([...existing.pins, ...sortedPins])].sort()
@@ -1343,10 +1399,12 @@ export function parseEprj3Directory(rootDir: string): CircuitIR {
         });
       }
     }
+    for (const w of wireEntries) w.wire.netName ??= resolved.get(find(w.n1));
   }
 
   // 3. Parse .ecfg design rule files (supports both plain JSON and EasyEDA Pro V3 log format)
-  const cfgFiles = allFiles.filter((f) => f.endsWith('.ecfg'));
+  const cfgFiles = allFiles.filter(f => f.endsWith('.ecfg') &&
+    (!schFolders || !f.startsWith('sch/') || schFolders.has(f.split('/')[1]!)));
   for (const relPath of cfgFiles) {
     const fullPath = path.join(absRoot, relPath);
     const raw = fs.readFileSync(fullPath, 'utf8').trim();

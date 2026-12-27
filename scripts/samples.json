@@ -1,0 +1,298 @@
+[
+  {
+    "repo": "easyeda/using-easyeda-cli-to-design-pcb-with-ai",
+    "revision": "84560a02a06ae3804fc7fb548f816f890463e947",
+    "remote": "board/rev3-4layer/",
+    "local": "badge/",
+    "files": [
+      {
+        "path": "prompt-badge-4layer.eprj3",
+        "sha": "a50d9297f76e3f3e3fffe688e9297f07b30bb626",
+        "size": 2538
+      },
+      {
+        "path": "panel/Panel1.epan2",
+        "sha": "56fb10dd5ba3fe835f311c5536bbf3cd2e4c44c6",
+        "size": 256
+      },
+      {
+        "path": "pcb/PCB1.epcb2",
+        "sha": "a00de057af5d36b2906abb2f850687f1c5dcec36",
+        "size": 4996154
+      },
+      {
+        "path": "sch/Schematic1/P1.esch2",
+        "sha": "72b4c6a15036b42de1844d7aeb5faf1fbf37598b",
+        "size": 7574646
+      },
+      {
+        "path": "sch/Schematic1/Schematic1.ecfg",
+        "sha": "50136a64a2e48ea095df6732fd6de18f64c8f8f7",
+        "size": 295
+      }
+    ]
+  },
+  {
+    "repo": "easyeda/easyeda-viewer",
+    "revision": "6afb7258e8e46bd636240e8113a48a883f9488f8",
+    "remote": "",
+    "local": "",
+    "files": [
+      {
+        "path": "samples/H610-eprj3/pcb/PCB.epcb2",
+        "sha": "ff8b545e0cea93587c11209d4169752e7cb1b51a",
+        "size": 36054770
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P1 PCIEX16.esch2",
+        "sha": "1c5543387f56922dd5ef78beab323b8d7938311f",
+        "size": 3869409
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P10 PCHDMI.esch2",
+        "sha": "38a3630cceadd0ea0ff839f8b0843142b6c7c3c2",
+        "size": 2521459
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P11 PCHGPIO.esch2",
+        "sha": "ec685d0e24ea25583e75b90f1dd7741843592a08",
+        "size": 2551718
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P12 PCHSPI.esch2",
+        "sha": "44a6bb391ba29478ad010d351a3a20a6108fce22",
+        "size": 2987456
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P13 PCHPWR.esch2",
+        "sha": "7b7851ca837e5d2caf0f712b7960dd4df2d0c022",
+        "size": 2736668
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P14 PCHGND.esch2",
+        "sha": "96b2f3d58f1573988e1459b03a61caf7f022aeb3",
+        "size": 2397171
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P15 SIO.esch2",
+        "sha": "069965b7682a23676f41f4d385fe69b29144ebe8",
+        "size": 983536
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P16 HDMI.esch2",
+        "sha": "9d26f6c6dbf00b563e0e14996717cac03f5572ed",
+        "size": 729360
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P17 RJ45LAN.esch2",
+        "sha": "3afcc4af251a40245f21946790e98ad2495d9fec",
+        "size": 1221526
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P18 AUDIO.esch2",
+        "sha": "f417448e8b26b2849741a077d6abbc78d24ce983",
+        "size": 1575386
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P19 PCIE.esch2",
+        "sha": "5f14c706107b6646bdd4d447a5157b1b5c748766",
+        "size": 1808999
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P2 CPUDDR.esch2",
+        "sha": "18a0837e003d7b72788c2562cea5585c59fe9293",
+        "size": 4200838
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P20 SATA.esch2",
+        "sha": "d5b9e275714bcf455d2e52249d1cc06988b16c32",
+        "size": 695167
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P21 COM.esch2",
+        "sha": "27324a6a68a9dae78a2df0e7b4c6393c9154a47c",
+        "size": 681640
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P22 USB32.esch2",
+        "sha": "52c815fd67ee920438901c2ee297eec09be1e33f",
+        "size": 663815
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P23 USB20.esch2",
+        "sha": "f52b6bf8ef425df6feb245acc5e5421ab6eefeda",
+        "size": 662058
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P24 RT3628.esch2",
+        "sha": "cc50c280bd0b5d03b7f052f88649f0d3606c8e80",
+        "size": 1761779
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P25 CPUPWR1.esch2",
+        "sha": "96c523456561be42ecee10508927fe2d0536c725",
+        "size": 927602
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P26 CPUPWR2.esch2",
+        "sha": "97cd73879d5a06aaa6bc9c9e7c1be968d54ca674",
+        "size": 864510
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P27 CPUPWR3.esch2",
+        "sha": "0e9b0633ec4ee1a27c43cb482198f6bbcaa30862",
+        "size": 836551
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P28 CPUPWRGT.esch2",
+        "sha": "a3d688d6d910c3a652b94cd7d4f88984443e52a1",
+        "size": 734187
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P29 VCCIN AUX.esch2",
+        "sha": "ddf462acd8b2d41d1a75094280800170e3c7fc31",
+        "size": 969992
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P3 CPUMISC.esch2",
+        "sha": "f48a7079873a22204a5c0dc2e25d2a08c613dd26",
+        "size": 3864186
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P30 CPU IO.esch2",
+        "sha": "fc3ff48cf55c55aaa189b984943b17b08f100fd9",
+        "size": 613445
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P31 POWER SYS.esch2",
+        "sha": "7e1a45a137d6cb1c9d86e0eab6ce35c425ffa7fc",
+        "size": 1708620
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P32 VDDQ.esch2",
+        "sha": "aa70de7dc473cd009070cccbe626586f3c252547",
+        "size": 1150058
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P33 PCH PWR.esch2",
+        "sha": "9a5839eeeb857df29020cb524f833368f88377ba",
+        "size": 966766
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P34 5V 5VDUA.esch2",
+        "sha": "17b957aa5837b4fdc8f37cb36b507fb3b2653c46",
+        "size": 807717
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P4 CPUPOWER.esch2",
+        "sha": "b675524a5cf5cc6899c767b7951435a3a7af4b74",
+        "size": 4265818
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P5 CPUGND.esch2",
+        "sha": "cda0c473d00df22edc39194e467143e3f1e17efc",
+        "size": 3955564
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P6 DDR4A.esch2",
+        "sha": "fa52ec61df4f652254f44020e88283adc58c9850",
+        "size": 1422951
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P7 DDR4B.esch2",
+        "sha": "80d798e7c56e0a48676a2fdae242c50806f38826",
+        "size": 1345548
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P8 PCHSTRAP.esch2",
+        "sha": "1542baf8456b0a1202582bdb03a1aa6853dc78f6",
+        "size": 274989
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/P9 PCHPCIE.esch2",
+        "sha": "5bb6149e8ec2073d353362b9d684a00d96a34c1d",
+        "size": 2611040
+      },
+      {
+        "path": "samples/H610-eprj3/sch/SCH_5/SCH_5.ecfg",
+        "sha": "ca95aafcbd5234d5d0588fad29f711cbf444b999",
+        "size": 490
+      },
+      {
+        "path": "samples/H610-eprj3/电脑主板-H610-PCB-完整版.eprj3",
+        "sha": "f2ab256a0f5e287db4c66e7da1efb69f3b514610",
+        "size": 12429
+      },
+      {
+        "path": "samples/RA6E2-eprj3/RA6E2.eprj3",
+        "sha": "cf92ec8624f95fecd36579e2d9997fb59e109ad9",
+        "size": 4351
+      },
+      {
+        "path": "samples/RA6E2-eprj3/panel/Panel1.epan2",
+        "sha": "d472b5b07a93b9e2ae0164f6fdac4f688286a53e",
+        "size": 1195
+      },
+      {
+        "path": "samples/RA6E2-eprj3/pcb/PCB1.epcb2",
+        "sha": "d82f7172764d80c262d4ebf1cc43744fa83de73c",
+        "size": 2232428
+      },
+      {
+        "path": "samples/RA6E2-eprj3/pcb/PCB1_1.epcb2",
+        "sha": "a9466f05c8b47b01fd0b5448014a7b11eb65b82f",
+        "size": 2129567
+      },
+      {
+        "path": "samples/RA6E2-eprj3/pcb/PCB2.epcb2",
+        "sha": "bcd958b47b22767f5e23b71a52f677235aea55ce",
+        "size": 909292
+      },
+      {
+        "path": "samples/RA6E2-eprj3/pcb/PCB3.epcb2",
+        "sha": "e4a154d4a9631880dff1c2f8c622dd2bb7aeb3d6",
+        "size": 933639
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Schematic1/P1.esch2",
+        "sha": "7f98a85735108bb0ad2f3178dfba2b5a246f9d1b",
+        "size": 1238050
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Schematic1/Schematic1.ecfg",
+        "sha": "1a86c408b88d3f775d5cbd4712fed089b3447ced",
+        "size": 962
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Schematic2/P1.esch2",
+        "sha": "5470ec6cfd375fc2e00c1dfd6c2138014a50af29",
+        "size": 71593
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Schematic2/Schematic2.ecfg",
+        "sha": "79ec57a7542c06c5f0776a3ef0c097c222bc75b5",
+        "size": 298
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Simulation1/Simulation1.ecfg",
+        "sha": "190e8f21f64a0c5241015aa566ef856b6d415012",
+        "size": 283
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Simulation1/Simulide1.esch2",
+        "sha": "8c28cbb427eb48dd6dd101cf6ef2ef15054720a9",
+        "size": 104019
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Simulation2/NGspice1.esch2",
+        "sha": "7ddbe536f3bcadb0d03e85be91bbbb0a200ca406",
+        "size": 90222
+      },
+      {
+        "path": "samples/RA6E2-eprj3/sch/Simulation2/Simulation2.ecfg",
+        "sha": "53220fccf146e279b1314bbdf00548891e9e6d29",
+        "size": 283
+      }
+    ]
+  }
+]

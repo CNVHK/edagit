@@ -190,6 +190,8 @@ export interface PcbTeardropEntity {
 
 export interface SchWireSegmentEntity {
   recordId: string;
+  netName?: string;
+  junctions?: Array<{ x: number; y: number }>;
   x1: number;
   y1: number;
   x2: number;
@@ -472,6 +474,7 @@ export interface RollbackResult {
 }
 
 export interface UndoEntry {
+  boardFile?: string;
   undoId: string;
   timestamp: string;
   restoredComponents: string[];

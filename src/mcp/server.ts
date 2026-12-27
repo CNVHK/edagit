@@ -1,9 +1,10 @@
 import readline from 'node:readline';
+import { createCandidate } from './candidate.js';
 import { parseEprj3Directory } from '../parser/eprj3.js';
 import { diffCircuits } from '../diff/engine.js';
 import { loadGuardPolicy } from '../guard/policy.js';
 import { evaluateGuard } from '../guard/engine.js';
-import { performScopedRollback, undoLastRollback } from '../rollback/engine.js';
+import { parseRollbackDomain, performScopedRollback, undoLastRollback } from '../rollback/engine.js';
 import { createCheckpoint, resolveSnapshot } from '../vcs/git.js';
 import { detectEasyEdaCli } from '../bridge/easyeda-cli.js';
 import { explainHardwareDiff } from '../llm/explain.js';
@@ -16,13 +17,34 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
+const point = { type: 'object', required: ['x', 'y'], additionalProperties: false,
+  properties: { x: { type: 'number' }, y: { type: 'number' } } };
 const TOOLS = [
+  {
+    name: 'eda_edit_candidate',
+    description: 'Create a temporary checkpointed candidate from one PCB. Change resistor values or component origins in mil, using exact prior values. One edit per ref. Does not reroute or update BOM part numbers. Run eda_guard_check on the returned targetDir with projectDir=targetDir and base=checkpoint:before.',
+    inputSchema: {
+      type: 'object', required: ['projectDir', 'edits'],
+      properties: {
+        projectDir: { type: 'string' },
+        edits: { type: 'array', minItems: 1, maxItems: 64, items: {
+          oneOf: ['move', 'resistance'].map(op => ({
+            type: 'object', additionalProperties: false, required: ['op', 'ref', 'from', 'to'],
+            properties: { op: { const: op }, ref: { type: 'string' },
+              from: op === 'move' ? point : { type: 'string' },
+              to: op === 'move' ? point : { type: 'string' } },
+          })),
+        } },
+      },
+    },
+  },
   {
     name: 'eda_project_summary',
     description: 'Inspect an EasyEDA Pro (.eprj3) project directory and return its components, nets, rules, and parse diagnostics.',
     inputSchema: {
       type: 'object',
       properties: {
+        refs: { type: 'array', items: { type: 'string' }, description: 'Return only selected components and counts for large projects' },
         projectDir: { type: 'string', description: 'Path to .eprj3 project directory' },
       },
       required: ['projectDir'],
@@ -80,6 +102,7 @@ const TOOLS = [
         components: { type: 'array', items: { type: 'string' }, description: 'Designators to rollback' },
         nets: { type: 'array', items: { type: 'string' }, description: 'Net names to rollback' },
         rules: { type: 'boolean', description: 'Whether to rollback .ecfg design rules' },
+        domain: { type: 'string', enum: ['all', 'sch', 'pcb'], description: 'Limit component and net changes to a document domain.' },
         dryRun: { type: 'boolean', description: 'Preview rollback without writing files' },
       },
       required: ['base', 'targetDir'],
@@ -119,20 +142,24 @@ const TOOLS = [
 ];
 
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<unknown> {
+  if (name === 'eda_edit_candidate') {
+    if (typeof args.projectDir !== 'string' || !args.projectDir) throw new Error('projectDir is required');
+    return createCandidate(args.projectDir, args.edits);
+  }
   if (name === 'eda_project_summary') {
     const projectDir = String(args.projectDir ?? '.');
     const ir = parseEprj3Directory(projectDir);
-    const cli = detectEasyEdaCli();
+    const selected = Array.isArray(args.refs) ? new Set(args.refs.map(String)) : undefined;
     return {
       projectName: ir.projectName,
       componentCount: ir.components.size,
       netCount: ir.nets.size,
       ruleCount: ir.rules.size,
-      components: [...ir.components.values()],
-      nets: [...ir.nets.values()],
-      rules: [...ir.rules.values()],
+      components: [...ir.components.values()].filter(c => !selected || selected.has(c.designator)),
+      nets: selected ? undefined : [...ir.nets.values()],
+      rules: selected ? undefined : [...ir.rules.values()],
       diagnostics: ir.diagnostics,
-      easyedaCli: cli,
+      easyedaCli: selected ? undefined : detectEasyEdaCli(),
     };
   }
 
@@ -199,6 +226,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
         components: Array.isArray(args.components) ? args.components.map(String) : undefined,
         nets: Array.isArray(args.nets) ? args.nets.map(String) : undefined,
         rules: Boolean(args.rules),
+        domain: parseRollbackDomain(args.domain),
       };
       return performScopedRollback(baseIR, targetIR, scope, {
         policy,
@@ -292,7 +320,7 @@ export function startMcpStdioServer(): void {
           result: {
             protocolVersion: '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'edagit-mcp', version: '0.2.0' },
+            serverInfo: { name: 'edagit-mcp', version: '0.3.0' },
           },
         });
       } else if (req.method === 'tools/list') {

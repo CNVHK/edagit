@@ -141,6 +141,19 @@ describe('edagit Desktop Workbench Server (HTTP API)', () => {
     const firstChunk = await reader.read();
     const firstText = new TextDecoder().decode(firstChunk.value);
     expect(firstText).toContain('"type":"connected"');
-    ac.abort();
+    const timer = setTimeout(() => ac.abort(), 6000);
+    try {
+      fs.appendFileSync(path.join(repoDir, 'panel/Panel1.epan2'), '\n');
+      let data = firstText;
+      while (!data.includes('"type":"changed"')) {
+        const next = await reader.read();
+        if (next.done) throw new Error('SSE closed before the save event');
+        data += new TextDecoder().decode(next.value);
+      }
+      expect(data).toContain('"type":"changed"');
+    } finally {
+      clearTimeout(timer);
+      ac.abort();
+    }
   }, 20000);
 });

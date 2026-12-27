@@ -53,6 +53,12 @@ describe('edagit release ECN bundle', () => {
       expect(manifest.passedGuard).toBe(true);
       expect(manifest.summary.componentsAdded).toBe(5);
       expect(manifest.summary.netsAdded).toBe(6);
+      const forced = writeReleaseBundle({
+        baseIR, targetIR, diff, outDir, cliInfo: { available: true },
+        drcResult: { executed: true, passed: false, errorCount: 1, summary: 'One issue' },
+      });
+      expect(forced.passedGuard).toBe(false);
+      expect(JSON.parse(fs.readFileSync(forced.manifestPath, 'utf8')).passedGuard).toBe(false);
     } finally {
       baseSnap.cleanup();
       targetSnap.cleanup();

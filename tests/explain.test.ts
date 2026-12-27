@@ -51,12 +51,13 @@ describe('Multi-Model Explain & Deterministic Fallback', () => {
         capturedModel = body.model ?? '';
         if (capturedModel === 'invalid-model-xyz') {
           res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: { message: 'model_not_found' } }));
+          res.end(JSON.stringify({ error: { message: capturedAuth } }));
           return;
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
+            model: 'test-model-revision',
             choices: [
               {
                 message: {
@@ -85,6 +86,7 @@ describe('Multi-Model Explain & Deterministic Fallback', () => {
       provider: 'DeepSeek',
     });
     expect(okRes.mode).toBe('llm');
+    expect(okRes.returnedModel).toBe('test-model-revision');
     expect(okRes.fallbackUsed).toBe(false);
     expect(capturedAuth).toBe('Bearer test-key-never-logged');
     expect(capturedModel).toBe('deepseek-chat');
@@ -100,6 +102,7 @@ describe('Multi-Model Explain & Deterministic Fallback', () => {
     expect(degraded.mode).toBe('deterministic');
     expect(degraded.fallbackUsed).toBe(true);
     expect(degraded.fallbackReason).toContain('HTTP 404');
+    expect(JSON.stringify(degraded)).not.toContain('test-key-never-logged');
     expect(degraded.summary).toContain('已安全降级为确定性规则审查');
 
     // 3. Provider status never exposes API key

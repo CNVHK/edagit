@@ -8,6 +8,7 @@ import { loadGuardPolicy } from '../guard/policy.js';
 import { evaluateGuard } from '../guard/engine.js';
 import {
   listUndoHistory,
+  parseRollbackDomain,
   performScopedRollback,
   undoLastRollback,
 } from '../rollback/engine.js';
@@ -189,6 +190,7 @@ function computeProjectFingerprint(absProject: string): string {
       } else if (
         it.name.endsWith('.esch2') ||
         it.name.endsWith('.epcb2') ||
+        it.name.endsWith('.epan2') ||
         it.name.endsWith('.ecfg') ||
         it.name.endsWith('.eprj3') ||
         it.name === 'eda-guard.yaml'
@@ -260,8 +262,9 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
   if (typeof pollTimer.unref === 'function') pollTimer.unref();
 
   const loadOptionalPolicy = (): GuardPolicy | undefined => {
-    if (!fs.existsSync(defaultPolicy)) return undefined;
+    if (!options.policyPath && !fs.existsSync(defaultPolicy)) return undefined;
     const loaded = loadGuardPolicy(defaultPolicy);
+    if (!loaded.policy) throw new Error(loaded.error);
     return loaded.policy;
   };
 
@@ -363,7 +366,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           } else {
             try {
               baseSnap = resolveSnapshot(baseSpec, absProject);
-              baseIR = parseEprj3Directory(baseSnap.dir);
+              baseIR = parseEprj3Directory(baseSnap.dir, { boardFile: boardParam });
             } catch (err) {
               if (baseSpec.endsWith('~1')) {
                 baseIR = createEmptyIR(baseSpec);
@@ -374,7 +377,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           }
 
           targetSnap = resolveSnapshot(resolvedTargetSpec, absProject);
-          const targetIR = parseEprj3Directory(targetSnap.dir);
+          const targetIR = parseEprj3Directory(targetSnap.dir, { boardFile: boardParam });
           const diff = diffCircuits(baseIR, targetIR, {
             baseLabel: baseSpec,
             targetLabel: targetSpec,
@@ -389,7 +392,13 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           const { svg, viewBox } = renderRealPcbSvg(baseIR, targetIR, diff, {
             boardFile: boardParam,
           });
-          const schRender = renderRealSchematicSvg(baseIR, targetIR, diff);
+          const schRender = renderRealSchematicSvg(baseIR, targetIR, diff, {
+            sheetFile: url.searchParams.get('sheet') || undefined,
+          });
+          const netSheets = new Map<string, string>();
+          for (const ir of [targetIR, baseIR]) for (const w of ir.schematic.wires.values()) {
+            if (w.netName && !netSheets.has(w.netName)) netSheets.set(w.netName, w.filePath);
+          }
 
           sendJson(res, 200, {
             base: baseSpec,
@@ -406,6 +415,11 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
             viewBox,
             schSvg: schRender.svg,
             schViewBox: schRender.viewBox,
+            sheetBox: schRender.sheetBox,
+            sheets: schRender.sheets,
+            selectedSheet: schRender.file,
+            missingSymbols: schRender.unresolved,
+            netSheets: [...netSheets],
           });
         } finally {
           baseSnap?.cleanup();
@@ -433,12 +447,16 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           components: Array.isArray(body.components) ? body.components.map(String) : undefined,
           nets: Array.isArray(body.nets) ? body.nets.map(String) : undefined,
           rules: Boolean(body.rules),
-          domain: body.domain === 'sch' || body.domain === 'pcb' ? body.domain : 'all',
+          domain: parseRollbackDomain(body.domain),
         };
         const baseSnap = resolveSnapshot(baseSpec, absProject);
         try {
-          const baseIR = parseEprj3Directory(baseSnap.dir);
-          const targetIR = parseEprj3Directory(absProject);
+          const boardFile = typeof body.board === 'string' && body.board || undefined;
+          const baseIR = parseEprj3Directory(baseSnap.dir, { boardFile });
+          const targetIR = parseEprj3Directory(absProject, { boardFile });
+          if (boardFile && (!baseIR.pcb.boards.length || !targetIR.pcb.boards.length)) {
+            throw new Error('所选 PCB 在基线或当前工程中缺失，无法安全回滚。');
+          }
           const result = performScopedRollback(baseIR, targetIR, scope, {
             policy,
             dryRun: Boolean(body.dryRun),

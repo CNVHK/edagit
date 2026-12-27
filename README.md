@@ -1,140 +1,100 @@
-# edagit
+# edagit · 嘉立创 EDA 工程变更审查与局部回滚
 
-> **AI 硬件开发时代的安全气囊与事务层** —— 面向嘉立创EDA专业版（`.eprj3`）与 AI Agent 的**电路语义级 Git Diff、硬护栏门禁、分域手术刀回滚引擎与嵌入式 PCB Git Desktop 工作台**。
->
-> 参赛话题：`#嘉立创EDA AI生态热身赛` · 参赛赛道：**工具生态赛道（插件 / CLI / MCP）**
+**工具生态赛道** · #嘉立创EDA AI生态热身赛
 
----
+[98 秒演示视频](docs/edagit-demo.mp4) · [复杂工程实测](docs/BENCHMARK.md) · [目标验收表](docs/ACCEPTANCE.md) · [技术设计](docs/DESIGN.md) · [GitHub Actions](action/README.md) · [参赛核对表](docs/COMPETITION.md) · [赛事官网](https://oshwhub.com/activities/ai-hardware-tool-ecosystem)
 
-## 为什么需要 `edagit`？
+硬件工程师让 AI 把 R1 从 10K 改为 4.7k，结果发现主控 U1 也被移出了板框。怎样保留改对的阻值，只撤回错误的布局？edagit 读取嘉立创 EDA 专业版 V3 文件夹工程，在 Git 提交、快照和工作区之间比较器件、网络、PCB 和规则。它可以检查锁定区域，预览回滚范围，按器件、网络或模块恢复选定文件，并再次检查结果。
 
-AI 越能直接修改 `.eprj3` 硬件工程，工程师就越不敢放手让 AI 动自己的板子：
+![插件原理图页面实测，ESP32S3 和 R1–R8 使用工程自带符号](docs/plugin-schematic.png)
 
-1. **原生 `git diff` 不可读、极耗 Token**：`.esch2` / `.epcb2` 虽然是纯文本 V3 追加日志，但改一颗电阻、走几根线就会产生上千行 `ticket`、UUID 与顶点坐标噪声。
-2. **AI 改板极易“改 A 坏 B”**：让 AI 调整局部电路时，可能顺手删掉去耦电容、把器件翻到底层、改了阻值却忘了换 LCSC 料号、静默放宽线宽/差分对规则，甚至改动 4 层板物理叠层。
-3. **传统 Git 与客户端自带版本管理只能“全盘回滚”**：当 AI 一次改了 5 处、4 处改对 1 处改坏时，无法像手术刀一样**只回滚改坏的那一颗器件、那一条网络或仅回滚 PCB 布局**。
+原理图和离线报告直接读取每页的内嵌符号库、子部件、引脚、器件属性和图片。用顶部下拉框切换图页，点击「整页图框」检查标题栏，点击「适应画布」回到电路区域。未能解析的具名符号标记为「缺符号」。这是基于工程记录的 SVG 预览，字体和特殊图元与原生客户端可能有差异。
 
-### 实机量化对比：原生 `git diff` vs `edagit diff`
+## 从源码复现
 
-同一份真实 `.eprj3` 工程改动（新增 `R5` 电阻 + 7 根走线 + 2 个安装孔 + 2 块铺铜 + 1 条丝印）：
-
-| 指标 | 原生 `git diff` | `edagit diff` | 差距 |
-| :--- | :--- | :--- | :--- |
-| **输出体积** | **1,639,917 字符（~1.64 MB）** | **416 字符** | **压缩 3,942 倍** |
-| **大模型消耗估算** | **~468,548 Tokens**（撑爆 128K/200K 上下文） | **~119 Tokens** | **节省 99.97% Token** |
-| **人类可读性** | 满屏 `updateTime`、UUID 与多边形坐标 | 15 行精确呈现器件、网表、逻辑走线与全量 PCB 图元 | 3 秒完成 Review |
-
-### 与嘉立创官方自带【版本控制】的定位区别
-
-| 对比维度 | 嘉立创官方自带【版本控制】 | `edagit` |
-| :--- | :--- | :--- |
-| **工作流生态** | 封闭在客户端 GUI / 云端工作区内 | **原生融入 Git / GitHub / GitLab**，支持软硬件同仓与 PR 门禁 |
-| **变更审查（Diff）** | 打开历史快照肉眼找不同 | **四维电路语义 Diff**（器件 / 网表 / 全量多层 PCB / 规则与叠层）+ 1:1 真实封装 CAD 视图 |
-| **回滚粒度** | 整工程全盘回滚 | **按器件 / 网络 / 模块 + 分域（`all \| sch \| pcb`）无损局部回滚 + 一键 Undo** |
-| **防越界门禁** | 无策略拦截 | **`eda-guard.yaml` 契约门禁** + 内置去耦误删/翻面/叠层变动/BOM 料号漂移防呆 |
-| **AI / 自动化支持** | 面向人类手动点选 | **CLI + 内嵌 `.eext` 工作台 + MCP Server（7 工具）+ 多模型审查解释 + GitHub Action** |
-
----
-
-## 核心功能全景
-
-### 1. 深度适配嘉立创专业版 `.eprj3` 高级工程特性
-- **全量 PCB 物理几何解析与 1:1 渲染**：板框（`BOARD_OUTLINE`）、直线与真实圆弧走线（`LINE`/`ARC` 渲染为 SVG `<path d="M ... A ...">`）、通孔与盲埋孔（`startLayer`/`endLayer`）、独立焊盘/安装孔、铺铜/填充、禁区、挖槽、丝印/文字、泪滴、以及嵌入 `FOOTPRINT` 真实焊盘与丝印。
-- **多层板与物理叠层（4/6/8 层板）**：解析全部 `LAYER` 与 `LAYER_PHYS`（材料、板厚、铜厚、介电常数 Er、损耗角），自动派生 `pcb.copperLayers` 与 `pcb.totalThicknessMil`，内层走线/铺铜按层着色，叠层变更自动触发 `stackup-changed` 拦截。
-- **原理图未同步 PCB 也能推导真网表**：从 `SYMBOL` 引脚、`SCH_PAGE` 导线、T 型节点、电源符号与跨页 `Global Net Name` / `NETPORT` 使用 Union-Find 求解连通性，画完原理图导线无需同步 PCB 即可直接看到网络拓扑变更。
-- **器件制造属性与完整 4.x 设计规则**：追踪器件顶/底层翻面（`layerId`）、`DNP`、`Add into BOM`、`Convert to PCB`、`locked`，自动过滤删除遗留的空壳 `COMPONENT`；覆盖最小间距、最小线宽、过孔外径/内径、差分对线宽/间距/等长公差、孔间距、爬电距离、盲埋孔与内电层花焊盘规则。
-- **多 PCB 工程与 `.epan2` 拼板**：自动识别多 `.epcb2` 工程并在工作台支持按板切换；解析 `.epan2` 拼板文件的 `VCUT`、邮票孔与板框变更。
-
-### 2. 嘉立创内嵌 PCB Git Desktop 工作台（`.eext` 伴生扩展）
-- 对齐嘉立创专业版原生工业深灰 UI、点阵网格与朴素高亮风格（点击器件/网络即高亮，不加粗不发光不框选）。
-- **SSE 保存自动实时刷新（`/api/events`）**：在嘉立创 EDA 中按 `Ctrl+S` 保存后，面板自动无感刷新并保持当前画布缩放/平移位置。
-- 左侧 `Changes / History` 双视图，支持勾选器件/网络、选择回滚域（`全部域 / 仅 PCB / 仅原理图`）执行手术刀回滚、一键 `Undo`、创建 `Checkpoint` 与直接 `Commit`。
-
-### 3. CLI、MCP Server 与多模型审查解释
-- **`edagit init / checkpoint / diff / check / rollback / undo / release / tree / serve / doctor`**：覆盖完整本地与 CI/PR 工作流。
-- **`edagit explain` & `edagit provider`**：采用标准 OpenAI 兼容协议（零第三方 SDK 依赖），环境变量一键切换 DeepSeek / 通义千问 / 豆包 / Kimi / OpenAI 等模型；**未配置 Key 或模型不可用时自动无报错降级为确定性工程规则摘要**。
-- **`edagit mcp serve`**：暴露 7 个标准 MCP 工具（`eda_project_summary`、`eda_checkpoint`、`eda_semantic_diff`、`eda_guard_check`、`eda_scoped_rollback`、`eda_undo_rollback`、`eda_explain_diff`），供外部 AI Agent 实现「快照 → 改板 → 护栏验收 → 违规自动局部回滚」闭环。
-
----
-
-## 快速开始与安装
-
-环境要求：**Node.js >= 20**、**pnpm**（或 npm）、**Git**。
+需要 Node.js 20+、Git 和 pnpm。请从项目 GitHub 页面复制克隆地址，执行普通的 `git clone` 后进入仓库根目录。测试使用历史提交 `3528391`、`d61ff64`、`0267ce6`，下载源码 ZIP 会缺少这些对象。浅克隆可先运行 `git fetch --unshallow`。
 
 ```bash
-# 1. 克隆并安装依赖
-git clone https://github.com/CNVHK/edagit.git
-cd edagit
-pnpm install
-
-# 2. 类型检查、构建与打包嘉立创伴生扩展 (.eext)
+pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm build
-pnpm pack:eext
-
-# 3. 运行全量自动化验收与集成测试（6 个测试套件，21 项用例）
 pnpm test
-
-# 4. 链接全局短命令 edagit（可选）
-npm link
+pnpm demo
+pnpm agent:review
 ```
 
-### 导入嘉立创 EDA 专业版伴生扩展（`.eext`）
+安装依赖后，以下案例可离线运行，无需 EDA 客户端、模型密钥或全局安装。命令中的 `node dist/cli/index.js` 可在执行 `npm link` 后简写为 `edagit`。
 
-1. 在嘉立创 EDA 专业版顶部菜单选择：**`高级 -> 扩展管理器 -> 导入扩展`**，选择仓库生成的 [`dist/edagit-companion.eext`](dist/edagit-companion.eext)。
-2. 在终端启动本地工作台服务：
-   ```bash
-   edagit serve projects/edagit_test
-   ```
-3. 在嘉立创 EDA 顶部菜单点击 **`edagit -> 打开 PCB Git Desktop 工作台...`**（或直接用浏览器访问 `http://127.0.0.1:19876`）。
+| 案例 | 在仓库根目录运行 | 预期结果 |
+| --- | --- | --- |
+| 真实 Git 版本对比 | `node dist/cli/index.js diff d61ff64 0267ce6 --project projects/edagit_test --html demo-diff.html` | 新增 R5–R8、4 条网络、9 条逻辑走线，GND 增加 R5.2。打开 HTML 可在 PCB 和原理图之间切换并定位器件。 |
+| 越界拦截与局部修复 | `pnpm demo` | 临时副本中 U1 越界触发 `BLOCKED`，仅恢复 PCB 后为 `PASS`，R1 保持 4.7k。Undo 后再次拦截。脚本核对每一步的退出码，全部符合预期才返回 0。 |
+| 原理图未同步 PCB | `pnpm exec vitest run tests/real-eprj3.test.ts -t infers` | 仅向历史原理图副本添加两段导线，推导出唯一新增网络 R8.1 ↔ U1.20。PCB 字节不变，圆弧以 SVG 弧段绘制。 |
+| 离线审查摘要 | `node dist/cli/index.js explain d61ff64 0267ce6 --project projects/edagit_test --offline` | 中文列出器件、网络和布线变化，末尾标明 `deterministic-v1`。 |
+| 工程变更归档 | `node dist/cli/index.js release 3528391..d61ff64 --project projects/edagit_test --out release-demo --tag v1.0.0` | 生成 `ECN.md`、`diff-report.html`、`manifest.json`。清单含 5 个新增器件、6 条新增网络。 |
 
----
+每次 `pnpm demo` 都生成独立的 `review-runs/demo-*/` 目录，包含四份 HTML 和一份记录命令、标准输出及退出码的 `run.json`。第一次对比使用真实提交。后续误移动作由 [演示脚本](scripts/demo.mjs) 在 `0267ce6` 临时副本中模拟，脚本结束时清理副本。视频由这组运行日志节选和 HTML 实际操作画面组成。
 
-## 可复现测试案例（零客户端依赖，直接运行）
+在上述两个固定版本上，`git diff --no-ext-diff --no-color d61ff64 0267ce6 -- projects/edagit_test` 的输出为 1,710,675 字节，关闭颜色的 edagit 终端摘要为 553 字节。摘要只列出选定语义变化，无法用来恢复原始补丁。该数字只描述这个样例的输出大小。
 
-仓库内置真实嘉立创专业版 `.eprj3` 工程（`projects/edagit_test`，含 ESP32S3 开发板 + R1~R8 + 真实 `PCB1.epcb2`）与完整自动化测试套件，无需登录、无需联网即可复现：
+## 让 Agent 在副本上改板
 
-| # | 复现命令 | 预期结果 |
-| :--- | :--- | :--- |
-| **1** | `pnpm test` | 6 个测试文件（`acceptance` / `real-eprj3` / `advanced-pcb` / `release` / `server` / `explain`）全部通过，覆盖语义 Diff、越权拦截、4 层板叠层、器件翻面/去耦防呆、多页跨页网表、分域回滚 + Undo、SSE 热刷新与多模型降级 |
-| **2** | `edagit diff d61ff64 HEAD --project projects/edagit_test --html demo-diff.html` | 退出码 `0`；终端输出新增器件（`R5~R8`）、网络拓扑变更与逻辑走线统计，并生成可离线打开的 1:1 深色交互式 PCB Diff 报告 `demo-diff.html` |
-| **3** | `edagit explain d61ff64 HEAD --project projects/edagit_test --offline` | 退出码 `0`；零 API Key 下输出结构化中文工程变更摘要与复查建议（`deterministic-v1`） |
-| **4** | `edagit release 3528391..d61ff64 --project projects/edagit_test --out release-demo --tag v1.0.0` | 退出码 `0`；在 `release-demo/` 生成正式 `ECN.md`、`diff-report.html` 与 `manifest.json` 发版归档包 |
-| **5** | `edagit serve projects/edagit_test` | 启动本地工作台服务 `http://127.0.0.1:19876`，支持实时查看真实 PCB/原理图 Diff、勾选局部回滚/Undo 与保存自动刷新 |
+`pnpm agent:review` 启动真实的 MCP 子进程，读取样例位号，生成带检查点的候选工程。脚本提交固定的两项改动，根据门禁返回的违规位号预览并撤回错误移动，再检查和比对剩余改动。输出目录 `review-runs/agent-*/` 含调用记录 `trace.jsonl` 和结果 `result.json`。这条复现路径无需在线模型。
 
-更多细粒度验收断言见 [目标验收表 (`docs/ACCEPTANCE.md`)](docs/ACCEPTANCE.md)。
+接入自己的 Agent 时，可以用 `eda_project_summary` 的 `refs` 参数查询原值，再调用 `eda_edit_candidate`。也可把以下结构保存为 `edits.json`，执行 `pnpm agent:review edits.json <工程目录> <策略文件>`。示例坐标来自历史样例，单位为 mil。
 
----
-
-## 多模型兼容性说明
-
-`edagit explain` 与 MCP `eda_explain_diff` 仅通过环境变量读取模型配置（**API Key 绝不落盘、不入库、不打印**）：
-
-```powershell
-$env:EDAGIT_LLM_API_KEY  = "<你的 Key>"
-$env:EDAGIT_LLM_BASE_URL = "https://api.deepseek.com/v1"   # 可替换为百炼/方舟/Kimi/OpenAI 等任意兼容地址
-$env:EDAGIT_LLM_MODEL    = "deepseek-chat"
-edagit provider                                            # 查看配置状态（不回显 Key）
-edagit explain d61ff64 HEAD --project projects/edagit_test
+```json
+[
+  {"op":"resistance","ref":"R1","from":"10K","to":"4.7k"},
+  {"op":"move","ref":"U1","from":{"x":170,"y":200},"to":{"x":2470,"y":200}}
+]
 ```
 
-未设置 Key 或切换至不可用模型时，工具自动平滑降级为内置确定性工程规则引擎，核心 Diff / 门禁 / 回滚功能 100% 离线可用。目前已完成 **5 家主流模型厂商（DeepSeek / 阿里云通义千问 / Moonshot Kimi / 智谱 GLM / OpenAI）** 同一真实任务的实机验证，完整记录见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md#二多模型兼容性验证记录按赛事评分说明准备)。
+- 每批最多 64 个位号，每个位号一次。拒绝过期原值、重复目标、歧义位号及多 PCB 自动编辑。只在系统临时目录复制 EDA 数据并建立 `checkpoint:before`。候选目录见 `targetDir`，复核完成后可清理。运行记录含本机路径与工程信息，公开前请脱敏。
+- 仅对计划中命中锁区或越界错误的移动执行一次 PCB 域回滚。其他违规保留给人工处理。复查仍被阻断或所有修改都被撤回时命令返回非零。脚本不会合入原工程、重布走线、替换采购料号或运行客户端 DRC。
+- 运行 `pnpm samples` 下载固定版本的嘉立创公开样例并校验文件，再用 `pnpm benchmark` 复测四层板、六层主板和一项四 PCB 工程。[结果及限制](docs/BENCHMARK.md)
 
----
+## 在自己的工程上使用
 
-## 已知限制（Known Limitations）
+保存客户端编辑，备份工程。下例在一个已纳入 Git 的 **工程目录** 内运行，使用已链接的 `edagit`。首次运行 `edagit init` 会生成策略文件，已有策略时请直接编辑。示例策略将 U1 归入锁定模块。
 
-为避免误用，诚实说明当前版本边界：
+```yaml
+version: 1
+modules:
+  mcu:
+    components: [U1]
+lockedModules: [mcu]
+checks:
+  checkOutOfBoard: true
+  checkStackupChange: true
+  requireBomMetadata: true
+```
 
-1. **格式支持范围**：专注嘉立创 EDA 专业版 V3 文件夹工程（`.eprj3`：`.esch2` / `.epcb2` / `.epan2` / `.ecfg`）；暂不直接解析旧版 SQLite 单文件 `.eprj2` 或 `.epro2` 压缩包（需先在嘉立创中另存为 `.eprj3` 文件夹工程）。
-2. **在线 DRC 依赖客户端**：离线门禁（保护区、叠层、规则降级、去耦误删、翻面、BOM 料号漂移、超板框）完全无需客户端；`--drc` 在线 DRC 检查需本机安装嘉立创 EDA 专业版（未安装时自动优雅跳过）。
-3. **局部回滚同步机制**：通过向对应 `.esch2` / `.epcb2` 文档节追加严格递增 `ticket` 的 V3 补偿记录实现热刷新安全回滚；若嘉立创客户端当前存在未保存的内存编辑，建议先保存后再执行局部回滚。
-4. **原理图总线与复杂层次复用块**：已支持多页 `Global Net Name` / `NETPORT` / `NETFLAG` 与导线 T 型节点推导，总线（`BUS`）位宽展开与层次子图多通道实例化仍在演进中。
+```bash
+edagit checkpoint --name before
+# 完成改板并保存后
+edagit diff checkpoint:before
+edagit check checkpoint:before --html check.html
+# 确认变更范围后再执行写入
+edagit rollback checkpoint:before --scope module:mcu --domain pcb --dry-run
+edagit rollback checkpoint:before --scope module:mcu --domain pcb
+edagit check checkpoint:before
+# 如需撤销回滚，先查看列表
+edagit undo --list
+```
 
----
+- 检查出现阻断项返回 1，策略读取失败返回 2。仅有警告时允许通过。模块回滚默认读取目标工程的 `eda-guard.yaml`，自定义路径需显式传入 `--policy`。同名快照会被拒绝。
+- `--domain pcb` 或 `--domain sch` 限定器件、网络的回滚范围，默认 `all`。另加 `--rules` 会恢复支持的 `.ecfg` 规则，叠层、PCB 内嵌规则仍需人工复核。执行 `edagit undo` 可撤销最近一次回滚，请避免与其他编辑同时写入。
+- 策略可检查越界、悬空网络、规则放宽、叠层变化、去耦电容删除、翻面、封装变更、料号与阻值不一致等。去耦识别是基于位号和电源网络的启发式判断。板框检查使用器件原点和板框外接矩形，无法保证整个封装都在不规则板内。
 
-## 文档导航
+## 客户端、自动化与可选模型
 
-- [目标验收表与多模型验证记录](docs/ACCEPTANCE.md)
-- [产品设计与技术架构文档](docs/DESIGN.md)
-- [GitHub Action PR 门禁模板](action/README.md)
+1. **工作台**。在仓库根目录执行 `node dist/cli/index.js serve projects/edagit_test`，浏览器打开 <http://127.0.0.1:19876>。支持查看历史、选择器件或网络、保存后刷新、回滚和撤销。仅在可信本机运行。工作台写入操作会直接修改所选工程。
+2. **伴生扩展**。执行 `pnpm pack:eext`，在嘉立创 EDA 专业版扩展管理器中导入 `dist/edagit-companion.eext`，保持本地服务运行，从 edagit 菜单打开工作台。每次重新构建后需重新打包。
+3. **MCP 与 CI**。`node dist/cli/index.js mcp serve` 通过标准输入输出提供工程摘要、候选改板、快照、对比、门禁、回滚、撤销和解释共 8 个工具。仓库包含 [PR 门禁](.github/workflows/edagit-pr-guard.yml) 和 [完整复现流程](.github/workflows/verify.yml)。
+4. **在线 DRC**。参考[官方 CLI 指南](https://prodocs.lceda.cn/cn/api/guide/cli.html)，使用 V4.1.70+ 桌面版。将可执行文件加入 PATH 或设置 `EDAGIT_EDA_CLI` 为绝对路径，用 `edagit doctor` 检查可用性。打开目标工程、保存并激活目标 PCB 后执行 `edagit check HEAD --drc`。仅对路径唯一匹配的实时会话调用 [PCB DRC](https://prodocs.lceda.cn/cn/api/reference/pro-api.pcb_drc.check_1.html)。历史副本、无客户端或无有效返回时显示 SKIPPED，此时退出码只反映离线门禁。多板工程请逐板确认。
+5. **模型解释**。默认无密钥时输出离线摘要。配置兼容接口后，在线模式会把部分器件、网络、规则及检查结果发往指定服务。仅在获准发送工程信息时启用。需要完全离线时加 `--offline`。使用 `pnpm verify:model` 可在固定样例上保存待复核记录，见[验证方法](docs/ACCEPTANCE.md#二多模型兼容性验证记录)。
+
+## 当前边界
+
+支持 V3 文件夹工程中的 `.esch2`、`.epcb2`、`.ecfg` 和部分 `.epan2` 记录。旧版 `.eprj2`、`.epro2` 请先转换。多板工程请在工作台选板，无法关联的图页不自动挂载。未选板的 CLI 汇总可能合并相同位号，禁止直接多板回滚。总线展开和层次复用尚不完整。回滚写入前会重新解析候选 V3 日志并保存撤销备份，跨文件写入仍可能被中断。离线检查不能替代客户端 DRC，发版包只包含审查材料。

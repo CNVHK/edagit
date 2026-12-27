@@ -26,16 +26,28 @@ function copyProjectFiles(srcDir: string, destDir: string) {
   }
 }
 
+function checkpointPath(projectDir: string, name: string): string {
+  if (!name || name !== name.trim() || /[\\/:*?"<>|\x00-\x1F]|\.$/.test(name)) {
+    throw new Error('Invalid checkpoint name. Use a single directory name.');
+  }
+  return path.join(projectDir, '.edagit', 'checkpoints', name);
+}
+
 export function createCheckpoint(projectDir: string, name?: string): { name: string; dir: string } {
   const absProject = path.resolve(projectDir);
   const cpName =
     name?.trim() ||
-    `cp-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
-  const cpDir = path.join(absProject, '.edagit', 'checkpoints', cpName);
-  if (fs.existsSync(cpDir)) {
+    `cp-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const cpDir = checkpointPath(absProject, cpName);
+  fs.mkdirSync(path.dirname(cpDir), { recursive: true });
+  // Exclusive creation protects an earlier baseline, including concurrent requests.
+  fs.mkdirSync(cpDir);
+  try {
+    copyProjectFiles(absProject, cpDir);
+  } catch (error) {
     fs.rmSync(cpDir, { recursive: true, force: true });
+    throw error;
   }
-  copyProjectFiles(absProject, cpDir);
   return { name: cpName, dir: cpDir };
 }
 
@@ -82,7 +94,7 @@ export function resolveSnapshot(specifier: string, projectDir = '.'): ResolvedSn
   // 1. Checkpoint specifier
   if (specifier.startsWith('checkpoint:')) {
     const cpName = specifier.slice('checkpoint:'.length);
-    const cpDir = path.join(absProject, '.edagit', 'checkpoints', cpName);
+    const cpDir = checkpointPath(absProject, cpName);
     if (!fs.existsSync(cpDir)) {
       throw new Error(`Checkpoint '${cpName}' not found under ${cpDir}`);
     }
@@ -110,7 +122,7 @@ export function resolveSnapshot(specifier: string, projectDir = '.'): ResolvedSn
 
   let fileListRaw: string;
   try {
-    fileListRaw = execFileSync('git', ['ls-tree', '-r', '--name-only', treeSpec], {
+    fileListRaw = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', '--', treeSpec], {
       cwd: gitRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -124,10 +136,7 @@ export function resolveSnapshot(specifier: string, projectDir = '.'): ResolvedSn
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edagit-ref-'));
-  const relFiles = fileListRaw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const relFiles = fileListRaw.split('\0').filter(Boolean);
 
   for (const relFile of relFiles) {
     const gitObjPath = relProject ? `${specifier}:${relProject}/${relFile}` : `${specifier}:${relFile}`;

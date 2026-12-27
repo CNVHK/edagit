@@ -23,6 +23,11 @@ const GuardPolicySchema = z.object({
       requireBomMetadata: z.boolean().default(true),
       checkSchPcbSync: z.boolean().default(true),
       checkOutOfBoard: z.boolean().default(true),
+      checkStackupChange: z.boolean().default(true),
+      checkDecouplingRemoved: z.boolean().default(true),
+      checkFootprintChange: z.boolean().default(true),
+      checkLayerFlip: z.boolean().default(true),
+      checkBomValuePartSync: z.boolean().default(true),
     })
     .default({}),
 });

@@ -98,6 +98,16 @@ export function parseV3Log(content: string, filePath: string): ParseV3LogResult 
       continue;
     }
 
+    // Some 4.1 exports omit the sequence number on document boundaries only.
+    if (rawMeta && typeof rawMeta === 'object' && 'type' in rawMeta &&
+        rawMeta.type === 'DOCHEAD' && !('ticket' in rawMeta)) {
+      rawMeta = { ...rawMeta, ticket: 0 };
+    }
+    // Legacy library PART declarations can be unsequenced in simulation projects.
+    if (currentSection?.docType === 'SYMBOL' && rawMeta && typeof rawMeta === 'object' &&
+        'type' in rawMeta && rawMeta.type === 'PART' && 'ticket' in rawMeta && rawMeta.ticket === null) {
+      rawMeta = { ...rawMeta, ticket: 0 };
+    }
     const metaResult = V3MetaSchema.safeParse(rawMeta);
     if (!metaResult.success) {
       diagnostics.push({

@@ -1,6 +1,6 @@
 {
   "name": "edagit",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Semantic Git diff, guardrail policy checks, and scoped rollback engine for EasyEDA Pro (.eprj3) and AI Agents.",
   "type": "module",
   "bin": {
@@ -11,6 +11,11 @@
   "scripts": {
     "build": "tsup",
     "pack:eext": "node scripts/pack-eext.mjs",
+    "demo": "node scripts/demo.mjs",
+    "samples": "node scripts/samples.mjs --download",
+    "benchmark": "node --expose-gc scripts/benchmark.mjs",
+    "agent:review": "node scripts/agent-review.mjs",
+    "verify:model": "node scripts/verify-model.mjs",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

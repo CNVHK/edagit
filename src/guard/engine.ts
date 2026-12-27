@@ -80,7 +80,7 @@ export function evaluateGuard(
       resolveComponentModule(change.after, policy);
     const detail =
       change.kind === 'modified'
-        ? change.changes.map((c) => `${c.field}: ${String(c.before)} -> ${String(c.after)}`).join(', ')
+        ? change.changes.map((c) => `${c.field}: ${JSON.stringify(c.before)} -> ${JSON.stringify(c.after)}`).join(', ')
         : change.kind;
 
     checkScope('component', change.designator, modName, detail);
@@ -228,14 +228,15 @@ export function evaluateGuard(
   if (policy.checks.preventRuleDowngrade) {
     for (const ruleChange of diff.rules) {
       if (ruleChange.downgraded) {
-        hasRuleDowngrade = true;
+        const canRestore = ruleChange.before?.filePath.endsWith('.ecfg');
+        if (canRestore) hasRuleDowngrade = true;
         violations.push({
           ruleId: 'rule-downgrade',
           severity: 'error',
           entityType: 'rule',
           entityId: ruleChange.key,
           message: `Design rule '${ruleChange.key}' was silently downgraded (${String(ruleChange.before?.value)} -> ${String(ruleChange.after?.value ?? 'removed')}).`,
-          suggestedRollback: `edagit rollback ${baseLabel} --rules`,
+          suggestedRollback: canRestore ? `edagit rollback ${baseLabel} --rules` : undefined,
         });
       }
     }
@@ -253,7 +254,6 @@ export function evaluateGuard(
         message: `PCB physical stackup changed (${diff.summary.pcbStackupChanged} LAYER_PHYS change(s)${
           copperRuleCh ? `, copperLayers ${String(copperRuleCh.before?.value ?? '?')} -> ${String(copperRuleCh.after?.value ?? '?')}` : ''
         }). Impedance calculations may be invalidated.`,
-        suggestedRollback: `edagit rollback ${baseLabel} --rules`,
       });
     }
   }
@@ -273,6 +273,9 @@ export function evaluateGuard(
           message: `Component ${comp.designator} (${comp.value}) exists in schematic but is missing from PCB (run "Update PCB" in EasyEDA Pro).`,
         });
       } else if (!comp.inSchematic && comp.inPcb) {
+        // PCB-only production markings do not need a matching schematic symbol.
+        const fp = comp.pcb?.footprintUuid && target.pcb.footprints.get(comp.pcb.footprintUuid);
+        if (fp && !fp.pads.length && /^JLC-QRCODE(?:-|$)/i.test(comp.footprint ?? '')) continue;
         violations.push({
           ruleId: 'sch-pcb-sync',
           severity: 'error',

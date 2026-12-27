@@ -159,7 +159,7 @@ export function writeReleaseBundle(opts: ReleaseBundleOptions): ReleaseBundleRes
     generatedAt: new Date().toISOString(),
     base: opts.diff.baseLabel,
     target: opts.diff.targetLabel,
-    passedGuard: opts.guard ? opts.guard.passed : true,
+    passedGuard: (opts.guard?.passed ?? true) && (!opts.drcResult?.executed || opts.drcResult.passed),
     easyedaCli: opts.cliInfo,
     drc: opts.drcResult ?? null,
     summary: opts.diff.summary,
@@ -175,6 +175,6 @@ export function writeReleaseBundle(opts: ReleaseBundleOptions): ReleaseBundleRes
     ecnPath,
     htmlPath,
     manifestPath,
-    passedGuard: opts.guard ? opts.guard.passed : true,
+    passedGuard: manifest.passedGuard,
   };
 }

@@ -181,7 +181,7 @@ export function formatDiffMarkdown(diff: SemanticDiff): string {
           ? `${c.after?.value ?? ''} (${c.after?.lcscPart ?? 'missing LCSC'})`
           : c.kind === 'removed'
             ? `${c.before?.value ?? ''}`
-            : c.changes.map((ch) => `${ch.field}: \`${String(ch.before)}\` -> \`${String(ch.after)}\``).join('<br>');
+            : c.changes.map((ch) => `${ch.field}: \`${JSON.stringify(ch.before)}\` -> \`${JSON.stringify(ch.after)}\``).join('<br>');
       lines.push(`| **${c.kind.toUpperCase()}** | \`${c.designator}\` | ${detail} |`);
     }
   }

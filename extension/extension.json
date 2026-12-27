@@ -3,7 +3,7 @@
   "uuid": "e7a91700edac00010000000000000001",
   "displayName": "edagit PCB Git Desktop",
   "description": "在嘉立创EDA专业版内嵌入 GitHub Desktop 风格的 PCB 语义 Diff、防越界门禁、局部回滚与 Undo 工作台。",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "edagit",
   "engines": {
     "eda": "^3.0.0"

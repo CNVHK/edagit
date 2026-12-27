@@ -19,6 +19,12 @@ interface SectionPatchOp {
   targetRec?: V3LogRecord;
 }
 
+export function parseRollbackDomain(value: unknown): NonNullable<RollbackScope['domain']> {
+  if (value === undefined) return 'all';
+  if (value === 'all' || value === 'pcb' || value === 'sch') return value;
+  throw new Error('Invalid rollback domain. Expected all, pcb or sch.');
+}
+
 function getUndoRoot(projectDir: string): string {
   return path.join(path.resolve(projectDir), '.edagit', 'undo');
 }
@@ -46,6 +52,7 @@ function saveUndoBackup(
   restoredComponents: string[],
   restoredNets: string[],
   restoredRules: string[],
+  boardFile?: string,
 ): string {
   const undoId = `undo-${Date.now()}`;
   const backupDir = path.join(getUndoRoot(targetDir), undoId);
@@ -62,6 +69,7 @@ function saveUndoBackup(
 
   const stack = readUndoStack(targetDir);
   stack.push({
+    boardFile,
     undoId,
     timestamp: new Date().toISOString(),
     restoredComponents,
@@ -85,8 +93,11 @@ export function performScopedRollback(
 ): RollbackResult {
   const dryRun = options?.dryRun ?? false;
   const recordUndo = options?.recordUndo ?? true;
+  if (base.pcb.boards.length > 1 || target.pcb.boards.length > 1) {
+    throw new Error('Select one PCB before rollback in a multi-board project.');
+  }
   const policy = options?.policy;
-  const domain = scope.domain ?? 'all';
+  const domain = parseRollbackDomain(scope.domain);
   const allowSch = domain === 'all' || domain === 'sch';
   const allowPcb = domain === 'all' || domain === 'pcb';
 
@@ -94,7 +105,11 @@ export function performScopedRollback(
   const targetNetNames = new Set<string>(scope.nets ?? []);
 
   // Expand module scope into concrete components & nets
-  if (scope.module && policy) {
+  if (scope.module !== undefined) {
+    if (!policy) throw new Error('Module rollback requires an eda-guard.yaml policy.');
+    if (!scope.module || !Object.hasOwn(policy.modules, scope.module)) {
+      throw new Error(`Unknown rollback module: ${scope.module}`);
+    }
     for (const comp of [...base.components.values(), ...target.components.values()]) {
       if (resolveComponentModule(comp, policy) === scope.module) {
         targetDesignators.add(comp.designator);
@@ -370,6 +385,8 @@ export function performScopedRollback(
   if (scope.rules) {
     const rulesByFile = new Map<string, Array<{ key: string; baseVal: unknown }>>();
     for (const [key, bRule] of base.rules.entries()) {
+      // Derived PCB measurements have no writable .ecfg record.
+      if (!bRule.filePath.endsWith('.ecfg')) continue;
       const tRule = target.rules.get(key);
       if (!tRule || tRule.value !== bRule.value) {
         const list = rulesByFile.get(bRule.filePath) ?? [];
@@ -431,6 +448,7 @@ export function performScopedRollback(
         restoredComponents,
         restoredNets,
         restoredRules,
+        target.pcb.boards[0],
       );
     }
     for (const [relPath, content] of pendingWrites.entries()) {
@@ -481,7 +499,9 @@ export function undoLastRollback(
   }
 
   const preRollbackIR = parseEprj3Directory(backupDir);
-  const currentIR = parseEprj3Directory(absTarget);
+  const boardFile = entry.boardFile ?? entry.touchedFiles.find(f => f.endsWith('.epcb2'));
+  const currentIR = parseEprj3Directory(absTarget, { boardFile });
+  if (boardFile && !currentIR.pcb.boards.length) throw new Error('Undo PCB is missing.');
 
   const onlyPcb = entry.touchedFiles.length > 0 && entry.touchedFiles.every((f) => f.endsWith('.epcb2'));
   const onlySch = entry.touchedFiles.length > 0 && entry.touchedFiles.every((f) => f.endsWith('.esch2'));

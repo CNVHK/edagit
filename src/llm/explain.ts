@@ -20,6 +20,7 @@ export interface ExplainResult {
   mode: 'llm' | 'deterministic';
   provider: string;
   model: string;
+  returnedModel?: string;
   baseUrl?: string;
   fallbackUsed: boolean;
   fallbackReason?: string;
@@ -226,11 +227,12 @@ export async function explainHardwareDiff(
     });
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+      // Some gateways echo request headers or prompt text in error responses.
+      throw new Error(`HTTP ${res.status}`);
     }
 
     const data = (await res.json()) as {
+      model?: string;
       choices?: Array<{ message?: { content?: string } }>;
     };
     const content = data.choices?.[0]?.message?.content?.trim();
@@ -242,6 +244,7 @@ export async function explainHardwareDiff(
       mode: 'llm',
       provider: status.provider,
       model: status.model,
+      returnedModel: typeof data.model === 'string' ? data.model : undefined,
       baseUrl: status.baseUrl,
       fallbackUsed: false,
       summary: `${content}\n\n[解释来源: ${status.provider} / ${status.model}]`,
