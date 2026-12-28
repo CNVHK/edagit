@@ -333,7 +333,14 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           }
         };
         walkBoards(absProject);
-        boards.sort();
+        const rankBoard = (b: string) => {
+          const lower = b.toLowerCase();
+          if (/^pcb\/[^/]+\.epcb2$/i.test(lower)) return 0;
+          if (lower.startsWith('pcb/')) return 1;
+          if (lower.includes('snapshot') || lower.includes('backup') || lower.includes('evidence')) return 3;
+          return 2;
+        };
+        boards.sort((a, b) => rankBoard(a) - rankBoard(b) || a.localeCompare(b));
         sendJson(res, 200, {
           projectName: path.basename(absProject),
           projectDir: absProject,

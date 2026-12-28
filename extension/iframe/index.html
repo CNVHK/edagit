@@ -36,7 +36,7 @@
     .brand-badge { background: var(--eda-blue); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 3px; font-weight: 700; }
     .top-actions { display: flex; align-items: center; gap: 8px; padding: 0 14px; }
 
-    .btn { background: #2d2d30; border: 1px solid var(--border); color: var(--text); padding: 5px 11px; border-radius: 3px; font-size: 12px; cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
+    .btn { background: #2d2d30; border: 1px solid var(--border); color: var(--text); padding: 5px 11px; border-radius: 3px; font-size: 12px; cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; }
     .btn:hover:not(:disabled) { border-color: var(--eda-blue); color: #60a5fa; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: var(--eda-blue); border-color: var(--eda-blue); color: #fff; }
@@ -88,9 +88,10 @@
     .guard-bar { padding: 7px 14px; border-bottom: 1px solid var(--border); background: var(--bg-elev); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; flex-shrink: 0; }
     .guard-bar.blocked { background: rgba(248,81,73,0.12); border-bottom-color: rgba(248,81,73,0.4); }
     .guard-bar.pass { background: rgba(63,185,80,0.08); }
-    .cad-toolbar { height: 38px; background: var(--bg-panel); border-bottom: 1px solid var(--border); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
-    .tool-group { display: flex; align-items: center; gap: 8px; }
-    .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
+    .cad-toolbar { min-height: 38px; background: var(--bg-panel); border-bottom: 1px solid var(--border); padding: 5px 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; flex-shrink: 0; }
+    .tool-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; white-space: nowrap; flex-shrink: 0; }
+    #board-select, #sheet-select { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cad-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; background: #f8fafc; }
     .cad-stage.dark-pcb { background: #000000; }
     .cad-stage:active { cursor: grabbing; }
