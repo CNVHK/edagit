@@ -245,11 +245,59 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
     }
   };
 
+  const cachedCli = detectEasyEdaCli();
+  const baseIRCache = new Map<string, CircuitIR>();
+  const worktreeIRCache = new Map<string, CircuitIR>();
+
+  const setBoundedCache = (cache: Map<string, CircuitIR>, key: string, val: CircuitIR, max = 6) => {
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, val);
+    if (cache.size > max) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+  };
+
+  const resolveGitSha = (spec: string): string | undefined => {
+    try {
+      return execFileSync('git', ['rev-parse', '--verify', `${spec}^{commit}`], {
+        cwd: absProject,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch {
+      return undefined;
+    }
+  };
+
+  const parseWithRetry = async (
+    dir: string,
+    opts?: { boardFile?: string },
+    retries = 4,
+  ): Promise<CircuitIR> => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return parseEprj3Directory(dir, opts);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTransient =
+          code === 'EBUSY' ||
+          code === 'EPERM' ||
+          code === 'ENOENT' ||
+          code === 'EACCES' ||
+          /EBUSY|EPERM|ENOENT|EACCES/i.test(msg);
+        if (!isTransient || attempt >= retries) throw err;
+        await new Promise((r) => setTimeout(r, 180 * (attempt + 1)));
+      }
+    }
+  };
+
   let watcher: fs.FSWatcher | undefined;
   try {
     watcher = fs.watch(absProject, { recursive: true }, () => {
       if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(checkAndBroadcast, 350);
+      debounceTimer = setTimeout(checkAndBroadcast, 650);
     });
     watcher.on('error', () => {
       // Fallback interval still handles polling
@@ -316,7 +364,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
         const commits = getStructuredCommits(absProject, 30);
         const undos = listUndoHistory(absProject);
         const policy = loadOptionalPolicy();
-        const cli = detectEasyEdaCli();
+        const cli = cachedCli;
         const boards: string[] = [];
         const walkBoards = (dir: string) => {
           try {
@@ -371,20 +419,49 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           if (baseSpec === 'EMPTY') {
             baseIR = createEmptyIR('EMPTY');
           } else {
-            try {
-              baseSnap = resolveSnapshot(baseSpec, absProject);
-              baseIR = parseEprj3Directory(baseSnap.dir, { boardFile: boardParam });
-            } catch (err) {
-              if (baseSpec.endsWith('~1')) {
-                baseIR = createEmptyIR(baseSpec);
-              } else {
-                throw err;
+            const baseSha = resolveGitSha(baseSpec);
+            const baseCacheKey = baseSha ? `${baseSha}|${boardParam ?? ''}` : undefined;
+            const cachedBase = baseCacheKey ? baseIRCache.get(baseCacheKey) : undefined;
+            if (cachedBase) {
+              baseIR = cachedBase;
+            } else {
+              try {
+                baseSnap = resolveSnapshot(baseSpec, absProject);
+                baseIR = await parseWithRetry(baseSnap.dir, { boardFile: boardParam });
+                if (baseCacheKey) setBoundedCache(baseIRCache, baseCacheKey, baseIR, 8);
+              } catch (err) {
+                if (baseSpec.endsWith('~1')) {
+                  baseIR = createEmptyIR(baseSpec);
+                } else {
+                  throw err;
+                }
               }
             }
           }
 
-          targetSnap = resolveSnapshot(resolvedTargetSpec, absProject);
-          const targetIR = parseEprj3Directory(targetSnap.dir, { boardFile: boardParam });
+          let targetIR: CircuitIR;
+          if (targetSpec === 'WORKTREE') {
+            const fp = computeProjectFingerprint(absProject);
+            const wtKey = `${fp}|${boardParam ?? ''}`;
+            const cachedWt = worktreeIRCache.get(wtKey);
+            if (cachedWt) {
+              targetIR = cachedWt;
+            } else {
+              targetIR = await parseWithRetry(absProject, { boardFile: boardParam });
+              setBoundedCache(worktreeIRCache, wtKey, targetIR, 4);
+            }
+          } else {
+            const targetSha = resolveGitSha(targetSpec);
+            const targetCacheKey = targetSha ? `${targetSha}|${boardParam ?? ''}` : undefined;
+            const cachedTarget = targetCacheKey ? baseIRCache.get(targetCacheKey) : undefined;
+            if (cachedTarget) {
+              targetIR = cachedTarget;
+            } else {
+              targetSnap = resolveSnapshot(resolvedTargetSpec, absProject);
+              targetIR = await parseWithRetry(targetSnap.dir, { boardFile: boardParam });
+              if (targetCacheKey) setBoundedCache(baseIRCache, targetCacheKey, targetIR, 8);
+            }
+          }
           const diff = diffCircuits(baseIR, targetIR, {
             baseLabel: baseSpec,
             targetLabel: targetSpec,
@@ -468,6 +545,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
             policy,
             dryRun: Boolean(body.dryRun),
           });
+          worktreeIRCache.clear();
           sendJson(res, 200, { ok: true, result });
         } finally {
           baseSnap.cleanup();
@@ -480,6 +558,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
         const body = await readJsonBody(req);
         const undoId = typeof body.undoId === 'string' ? body.undoId : undefined;
         const result = undoLastRollback(absProject, { undoId });
+        worktreeIRCache.clear();
         sendJson(res, 200, { ok: true, result });
         return;
       }
@@ -493,6 +572,7 @@ export function createWorkbenchServer(options: ServeOptions): http.Server {
           return;
         }
         const result = commitProjectChanges(absProject, message);
+        worktreeIRCache.clear();
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
