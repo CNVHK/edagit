@@ -2,11 +2,13 @@
 
 **工具生态赛道** · #嘉立创EDA AI生态热身赛
 
-[观看 2 分 08 秒动画](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-explainer.mp4) · [98 秒实测演示](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-demo.mp4) · [下载扩展 v0.3.0](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-companion-0.3.0.eext)
+[观看 1 分 48 秒参赛短片](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/promo/edagit-promo.mp4) · [3 分 54 秒原理讲解](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-explainer.mp4) · [98 秒实测演示](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-demo.mp4) · [下载扩展 v0.3.0](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-companion-0.3.0.eext)
 
-[![AI 改板，改错了怎么办？点击观看 edagit 原理动画](docs/edagit-cover.png)](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/edagit-explainer.mp4)
+[![点击观看 edagit 参赛短片，改错一处，只撤一处](docs/promo/edagit-cover.png)](https://github.com/CNVHK/edagit/raw/refs/heads/main/docs/promo/edagit-promo.mp4)
 
-动画讲解使用合成旁白和中文字幕。00:21 对比原理图，00:43 定位网络，01:05 演示副本上的局部回滚，01:28 展示六层板实验。位移示意未按比例绘制，数值来自受控测试。实际操作和检查日志见 98 秒实测演示。
+参赛短片用工程截图、交互报告和动画演示改板审查。00:28 对照原理图与 PCB，00:50 检查风险，01:08 只回滚 R1 的布局，保留 22 kΩ 和 9 条新走线，01:14 展示 H610 六层板实测。开场的 3,942 倍是[历史样例](https://github.com/CNVHK/edagit/blob/927064c/README.md)中原始差异与摘要的字符数之比。
+
+[中文字幕](docs/promo/edagit-zh.srt) · [章节与发布文案](docs/promo/发布文案.md)
 
 [复杂工程实测](docs/BENCHMARK.md) · [目标验收表](docs/ACCEPTANCE.md) · [技术设计](docs/DESIGN.md) · [GitHub Actions](action/README.md) · [参赛核对表](docs/COMPETITION.md) · [赛事官网](https://oshwhub.com/activities/ai-hardware-tool-ecosystem)
 
